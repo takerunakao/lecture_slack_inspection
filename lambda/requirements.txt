@@ -2,3 +2,4 @@ boto3==1.42.48
 openai==2.20.0
 requests==2.32.5
 slack_sdk==3.40.0
+jsonschema==4.26.0
