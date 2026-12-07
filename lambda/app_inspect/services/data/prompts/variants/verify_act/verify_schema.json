@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "actor_act": {"type": "string"},
+    "act": {"type": "string", "enum": ["invite_group", "promote", "money_trade", "solicit_belief", "cheat", "leak_or_lend", "sexual_dating", "target_person", "insult", "ask_permission", "report_or_remind", "one_to_one_contact", "official_or_public_info", "ordinary", "unclear"]}
+  },
+  "required": ["actor_act", "act"],
+  "additionalProperties": false
+}

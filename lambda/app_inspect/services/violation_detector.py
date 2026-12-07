@@ -30,6 +30,7 @@ _PROMPTS_DIR = os.path.join(_DATA_DIR, "prompts")
 _RESPONSE_FORMAT_PATH = os.path.join(_PROMPTS_DIR, "judge_violation.response_format.json")
 
 _DECISION_TEXT_PLACEHOLDER = "(input の投稿)"
+_VERIFY_REASON_PLACEHOLDER = "(stage1 の理由)"
 
 _RESPONSE_FORMAT_CACHE: Optional[dict] = None
 
@@ -76,6 +77,10 @@ _VARIANT_NAME_RE = re.compile(r"^[a-z0-9_]+$")
 
 def _variant_exists(variant: str) -> bool:
     return bool(_VARIANT_NAME_RE.match(variant)) and os.path.isdir(os.path.join(_PROMPTS_DIR, "variants", variant))
+
+
+def _variant_file_exists(variant: str, filename: str) -> bool:
+    return _variant_exists(variant) and os.path.isfile(os.path.join(_PROMPTS_DIR, "variants", variant, filename))
 
 
 def _load_variant_prompt(variant: str, filename: str) -> str:
@@ -176,6 +181,8 @@ class ViolationDetector:
             logger.warning("Unknown prompt variant '%s', falling back to the default prompts", variant_raw)
             variant = ""
         self.prompt_variant = variant
+        # 確かめ直し（版が judge_verify.txt を持つとき）に使うモデル。空なら judge_model と同じ
+        self.verify_model = (os.environ.get("JUDGE_VERIFY_MODEL") or "").strip() or None
 
         mode_raw = detection_mode if detection_mode is not None else os.environ.get("DETECTION_MODE")
         mode = mode_raw.strip().lower() if mode_raw else ""
@@ -496,6 +503,45 @@ class ViolationDetector:
             "candidates": candidate_ids,
         }
 
+    def _verify_warn(self, text: str, step1_reason: str) -> Optional[dict]:
+        """警告と判定した投稿を、別の呼び出しで確かめ直す（版が judge_verify.txt を持つときだけ）。
+
+        戻り値は {"cancel": 取り消すか, "exception": 当たった例外, "actor_act": 投稿者の行為}。
+        確かめ直しの呼び出しが失敗したときは、警告を取り消さない（見逃しを作らないため）。
+        """
+        variant = self.prompt_variant
+        if not variant or not _variant_file_exists(variant, "judge_verify.txt"):
+            return None
+        try:
+            prompt = (
+                _load_prompt(f"variants/{variant}/judge_verify.txt")
+                .replace(_VERIFY_REASON_PLACEHOLDER, step1_reason or "")
+                .replace(_DECISION_TEXT_PLACEHOLDER, text)
+            )
+            schema = json.loads(_load_prompt(f"variants/{variant}/verify_schema.json"))
+            resp = self.client.chat.completions.create(
+                model=self.verify_model or self.judge_model,
+                messages=[{"role": "user", "content": prompt}],
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {"name": "warn_verify", "strict": True, "schema": schema},
+                },
+            )
+            r = json.loads((resp.choices[0].message.content or "").strip() or "{}")
+            # 取り消すかどうかは、選ばれた値からコードで決める。既定は「exception が none 以外なら取り消す」。
+            # 版が verify_rules.json を持つときは、その項目（field）が cancel_values のどれかのときだけ取り消す
+            rules_text = _load_prompt(f"variants/{variant}/verify_rules.json")
+            rules = json.loads(rules_text) if rules_text else {}
+            field = rules.get("field", "exception")
+            allowed = set(schema["properties"][field]["enum"])
+            cancel_values = set(rules["cancel_values"]) if rules else allowed - {"none"}
+            value = r.get(field)
+            if value not in allowed:
+                return {"cancel": False, "exception": None, "error": f"unexpected {field}: {value!r}"}
+            return {"cancel": value in cancel_values, "exception": value, "actor_act": r.get("actor_act", "")}
+        except Exception as e:
+            return {"cancel": False, "exception": None, "error": str(e)}
+
     def _judge_by_chat_pipeline(self, text: str, articles: list, label: str = "luna") -> dict:
         articles_text = _articles_text(articles)
 
@@ -551,6 +597,12 @@ class ViolationDetector:
                 else:
                     candidate_ids = []
 
+            # 版が確かめ直しのプロンプトを持つときだけ、警告と判定した投稿を確かめ直す
+            verify = self._verify_warn(text, step1_reason) if is_warn else None
+            if verify and verify.get("cancel"):
+                is_warn = False
+                step1_reason = f"確かめ直しで警告を取り消した（{verify.get('exception')}）: {verify.get('actor_act', '')}"
+
             if is_warn:
                 article_id, step2_reason = self._pick_article(
                     text, candidate_ids, articles, step1_reason
@@ -563,6 +615,8 @@ class ViolationDetector:
             details = {k: v for k, v in r.items() if k not in ("decision", "reason", "candidates")}
             if is_warn and details:
                 details["stage1_reason"] = step1_reason
+            if verify:
+                details["verify"] = verify
 
             return {
                 "is_violation": is_warn,
