@@ -2,7 +2,12 @@
 ISS-01: 違反かどうかを決める段の失敗が「違反なし」になる
 docs/requirements/issues.md の該当の節: ## 詳細 > ### ISS-01 違反かどうかを決める段の失敗が「違反なし」になる
 
-今の動きを固定する特性テスト。不具合を直したら期待値を書き換えること。
+もとは、直す前の動き（失敗が黙って「違反なし」になる）を固定する特性テストだった。
+2026-12 に直した（最終課題の Issue #4）ので、期待値を書き換えた:
+  - 判定の失敗は failed=True（ModerationResult では judge_failed=True）で伝わる。is_violation は False のまま
+    だが「違反なし」ではない。呼び出し側は failed を先に見る
+  - 失敗はエラーのログと DetectionFailed のメトリクスに残り、管理者チャンネルに通知される
+    （通知のテストは tests/unit/test_judge_failure.py）
 """
 
 import json
@@ -30,6 +35,7 @@ def test_llm_score_exception_returns_non_violation():
 
     assert result.is_violation is False
     assert result.confidence == 0.0
+    assert result.failed is True
 
 
 def test_luna_stage1_exception_returns_non_violation():
@@ -46,6 +52,7 @@ def test_luna_stage1_exception_returns_non_violation():
 
     assert result.is_violation is False
     assert result.confidence == 0.0
+    assert result.failed is True
 
 
 def test_decisions_both_paths_exception_returns_non_violation(mocker):
@@ -68,6 +75,7 @@ def test_decisions_both_paths_exception_returns_non_violation(mocker):
 
     assert result.is_violation is False
     assert result.confidence == 0.0
+    assert result.failed is True
 
 
 def test_run_moderation_detector_exception_returns_non_violation(mocker):
@@ -81,6 +89,7 @@ def test_run_moderation_detector_exception_returns_non_violation(mocker):
 
     assert result.is_violation is False
     assert result.method is None
+    assert result.judge_failed is True
 
 
 def test_contrast_stage2_failure_preserves_violation():
@@ -112,10 +121,11 @@ def test_contrast_stage2_failure_preserves_violation():
 
     assert result.is_violation is True
     assert result.article_id == "11-v"
+    assert result.failed is False
 
 
-def test_moderation_executor_detection_failure_emits_latency_only_and_no_error_log(mocker):
-    """moderation_executor 実行時に ViolationDetector が例外を投げても、メトリクスは InferenceLatencyMs のみ記録され、log_error は呼ばれないことを確認。"""
+def test_moderation_executor_detection_failure_emits_failure_metric_and_error_log(mocker):
+    """moderation_executor 実行時に ViolationDetector が例外を投げたら、judge_failed=True が返り、エラーのログと DetectionFailed のメトリクスが出ることを確認。"""
     mock_emit_metric = mocker.patch("app_inspect.handler.emit_metric")
     mock_log_error = mocker.patch("app_inspect.handler.log_error")
 
@@ -138,7 +148,7 @@ def test_moderation_executor_detection_failure_emits_latency_only_and_no_error_l
     result = moderate_fn("テスト投稿")
 
     assert result.is_violation is False
-    assert mock_emit_metric.call_count == 1
-    call_metric_name = mock_emit_metric.call_args[0][1]
-    assert call_metric_name == "InferenceLatencyMs"
-    mock_log_error.assert_not_called()
+    assert result.judge_failed is True
+    assert [c[0][1] for c in mock_emit_metric.call_args_list] == ["InferenceLatencyMs", "DetectionFailed"]
+    mock_log_error.assert_called_once()
+    assert mock_log_error.call_args.kwargs["action"] == "judge_failed"

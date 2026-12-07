@@ -105,6 +105,31 @@ def send_new_violation_alert(
     )
 
 
+def send_judge_failed_alert(
+    *,
+    slack_client: Any,
+    cfg: Any,
+    raw_user_id: str,
+    raw_channel_id: str,
+    post_text: str,
+    post_link: str | None,
+    error_text: str,
+    edited: bool = False,
+) -> dict:
+    """自動の判定ができなかった投稿を、管理者チャンネルに知らせる。違反の通知とは別の文面にする（ボタンは付けない）"""
+    kind = "編集された投稿" if edited else "投稿"
+    link_line = f"\n投稿リンク: {post_link}" if post_link else ""
+    text = (
+        f"〖判定できなかった{kind}〗\n"
+        "自動の判定に失敗しました。違反かどうかは分かっていません。目で確認してください。\n"
+        f"投稿者: <@{raw_user_id}>　チャンネル: <#{raw_channel_id}>"
+        f"{link_line}\n"
+        f"本文: {_truncate_text(post_text, 300)}\n"
+        f"失敗の内容: {_truncate_text(error_text, 200)}"
+    )
+    return slack_client.chat_postMessage(channel=cfg.alert_private_channel_id, text=text)
+
+
 def send_edit_still_violation_reply(
     *,
     slack_client: Any,

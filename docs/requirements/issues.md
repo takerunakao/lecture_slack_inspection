@@ -66,6 +66,22 @@
 - 裏取り: 再現済み。`llm_score`・`luna`・`decisions`（両経路とも失敗）・`run_moderation` の 4 通りで `is_violation=False`。`_moderate` が出すメトリクスは `InferenceLatencyMs` だけ。2 段目の失敗では `is_violation=True`・候補の 1 位（Gemini の指摘で追加）（テスト: `tests/repro/test_iss01_detection_failure_is_non_violation.py`）
 - 影響: 判定漏れが黙って起きる。過去に、`temperature=0` を受け付けないモデルで全投稿が「違反なし」になる組み合わせがあった（移行の報告書 9 章 5）
 - 対応の方向: 「判定できなかった」を、違反・非違反とは別の結果として扱い、記録・通知・再試行のどれかにつなげる（要件で決める）
+- **対応（2026-12、最終課題の Issue #4）:** [decisions.md の D1](decisions.md) の第 1 段階（判定できなかったことを必ず記録して知らせ、人が判定し直す）を実装した
+  - 判定の失敗は、違反・違反なしとは別の結果として伝える（`DetectionResult.failed`、`ModerationResult.judge_failed`）。`is_violation` は `False` のままだが、呼び出し側は失敗を先に見る
+  - 失敗したら: エラーのログ（`action=judge_failed`）、メトリクス `DetectionFailed`、管理者チャンネルへの通知（「判定できなかった投稿。目で確認してください」。警告のボタンは付けない）。Notion への記録と状態の変更はしない
+  - 編集された投稿の判定に失敗したときは、状態を動かさない（直す前は「違反なし」と読んで、対応中の違反を「編集で解消」にしていた）
+  - 過去ログの一括判定（`app_batch`）は、失敗の件数を数えて結果（`judge_failures`）とメトリクス（`BatchJudgeFailures`）で返す
+  - 失敗の種類ごとの扱い（Bedrock の経路）:
+
+    | 失敗の種類 | 自動の再試行 | それでも失敗したら |
+    |---|---|---|
+    | スキーマに合わない出力、出力の打ち切り | 2 回（`common/bedrock_chat.py`） | 判定できず |
+    | スロットリング、一時的なサーバーエラー | boto3 に任せて 3 回まで（adaptive） | 判定できず |
+    | 応答が遅い | 1 回の呼び出しを 10 秒で打ち切る（接続は 5 秒） | 判定できず |
+    | 2 段目（条文の選択）だけの失敗 | なし | 違反の判定を保ち、候補の 1 位の条文を使う（これまでどおり） |
+
+  - **残っていること:** (1) 障害が続くと、投稿ごとに通知が出る（まとめて知らせる仕組みは無い）。(2) 再試行が重なって Lambda の上限（30 秒）を超えると、この処理に入る前に強制終了される（ISS-02）。(3) 自動のやり直しと退避（D1 の案 a）は未着手。(4) 通知そのものが失敗した場合は、ログとメトリクスだけが残る
+  - テスト: `tests/unit/test_judge_failure.py`、`tests/repro/test_iss01_detection_failure_is_non_violation.py`（期待値を書き換えた）
 
 ### ISS-02 Chat Completions にタイムアウトの指定が無い
 

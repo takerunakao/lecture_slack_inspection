@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TOKENS = 1024
 DEFAULT_SCHEMA_RETRIES = 2
+# 本番（Lambda の上限 30 秒）に収まる既定値。1 回の呼び出しは 10 秒で打ち切り、SDK の試行は 3 回まで
+DEFAULT_READ_TIMEOUT_SEC = 10
+DEFAULT_CONNECT_TIMEOUT_SEC = 5
+DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_TOOL_NAME = "record_result"
 TOOL_DESCRIPTION = "判定の結果を記録する。必ずこのツールを 1 回だけ呼び、結果のすべてを引数に入れること。"
 
@@ -174,7 +178,10 @@ class BedrockChatClient:
 
     def __init__(self, bedrock_runtime=None, region_name: Optional[str] = None,
                  max_tokens: int = DEFAULT_MAX_TOKENS, temperature: float = 0.0,
-                 schema_retries: int = DEFAULT_SCHEMA_RETRIES):
+                 schema_retries: int = DEFAULT_SCHEMA_RETRIES,
+                 read_timeout: float = DEFAULT_READ_TIMEOUT_SEC,
+                 connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SEC,
+                 max_attempts: int = DEFAULT_MAX_ATTEMPTS):
         if bedrock_runtime is None:
             import boto3
             from botocore.config import Config
@@ -183,7 +190,8 @@ class BedrockChatClient:
                 "bedrock-runtime",
                 region_name=region_name,
                 # スロットリング（429）と一時的な 5xx は、SDK の再試行に任せる
-                config=Config(retries={"max_attempts": 6, "mode": "adaptive"}, read_timeout=60, connect_timeout=10),
+                config=Config(retries={"max_attempts": max_attempts, "mode": "adaptive"},
+                              read_timeout=read_timeout, connect_timeout=connect_timeout),
             )
         self._runtime = bedrock_runtime
         self._max_tokens = max_tokens
