@@ -1,0 +1,131 @@
+"""警告と判定した投稿の確かめ直し（版 verify）の単体テスト。LLM は呼ばない"""
+import json
+from unittest.mock import MagicMock
+
+from app_inspect.services.violation_detector import ViolationDetector
+
+WARN = {"post_type": "other", "reason": "勧誘している", "decision": "warn", "candidates": ["11-v"]}
+SAFE = {"post_type": "other", "reason": "雑談", "decision": "safe", "candidates": []}
+PICK = {"article_id": "11-v", "reason": "勧誘"}
+
+
+def _resp(payload):
+    resp = MagicMock()
+    resp.choices = [MagicMock(message=MagicMock(content=json.dumps(payload, ensure_ascii=False)))]
+    return resp
+
+
+def _detector(tmp_path, client, variant="verify"):
+    articles = {"articles": [
+        {"id": "11-v", "article": "第11条(v)", "content": "宗教・マルチ商法等の勧誘行為", "category": "勧誘行為"},
+        {"id": "11-xvi", "article": "第11条(xvi)", "content": "その他不適切な行為", "category": "不適切行為"},
+    ]}
+    path = tmp_path / "articles.json"
+    path.write_text(json.dumps(articles, ensure_ascii=False), encoding="utf-8")
+    return ViolationDetector(openai_client=client, judge_model="m", articles_path=str(path),
+                             detection_mode="luna", prompt_variant=variant)
+
+
+def _client(*payloads):
+    client = MagicMock()
+    client.chat.completions.create.side_effect = [p if isinstance(p, Exception) else _resp(p) for p in payloads]
+    return client
+
+
+def _names(client):
+    return [c.kwargs["response_format"]["json_schema"]["name"] for c in client.chat.completions.create.call_args_list]
+
+
+# 例外に当たらなければ警告のまま。確かめ直しは 1 段目と条文の選択の間に入る
+def test_warn_is_kept_when_no_exception(tmp_path):
+    client = _client(WARN, {"actor_act": "誘っている", "exception": "none"}, PICK)
+
+    result = _detector(tmp_path, client).detect("入りませんか")
+
+    assert result.is_violation is True
+    assert result.article_id == "11-v"
+    assert _names(client) == ["warn_decision_cands", "warn_verify", "article_choice"]
+    assert result.details["verify"] == {"cancel": False, "exception": "none", "actor_act": "誘っている"}
+
+
+# 例外に当たれば警告を取り消す。条文の選択は呼ばない
+def test_warn_is_cancelled_on_exception(tmp_path):
+    client = _client(WARN, {"actor_act": "勧誘を受けたと知らせている", "exception": "report"})
+
+    result = _detector(tmp_path, client).detect("こんな DM が来ました")
+
+    assert result.is_violation is False
+    assert result.article_id is None
+    assert result.failed is False
+    assert _names(client) == ["warn_decision_cands", "warn_verify"]
+    assert "確かめ直しで警告を取り消した（report）" in result.reason
+    assert result.details["verify"]["cancel"] is True
+
+
+# 1 段目が「違反なし」なら、確かめ直しは呼ばない
+def test_safe_skips_verification(tmp_path):
+    client = _client(SAFE)
+
+    result = _detector(tmp_path, client).detect("こんにちは")
+
+    assert result.is_violation is False
+    assert _names(client) == ["warn_decision_cands"]
+
+
+# 確かめ直しの呼び出しが失敗したら、警告を取り消さない（見逃しを作らない）
+def test_verification_error_keeps_the_warning(tmp_path):
+    client = _client(WARN, RuntimeError("ThrottlingException"), PICK)
+
+    result = _detector(tmp_path, client).detect("入りませんか")
+
+    assert result.is_violation is True
+    assert result.failed is False
+    assert result.details["verify"]["cancel"] is False
+    assert "ThrottlingException" in result.details["verify"]["error"]
+
+
+# 決めた値の外の答えは、取り消しとして扱わない
+def test_unexpected_exception_value_keeps_the_warning(tmp_path):
+    client = _client(WARN, {"actor_act": "?", "exception": "maybe"}, PICK)
+
+    result = _detector(tmp_path, client).detect("入りませんか")
+
+    assert result.is_violation is True
+    assert result.details["verify"]["cancel"] is False
+
+
+# 確かめ直しのプロンプトに、投稿の本文と 1 段目の理由が入る。条文の一覧は入れない
+def test_verify_prompt_contains_post_and_stage1_reason(tmp_path):
+    client = _client(WARN, {"actor_act": "誘っている", "exception": "none"}, PICK)
+
+    _detector(tmp_path, client).detect("この投稿の本文")
+
+    req = client.chat.completions.create.call_args_list[1].kwargs
+    prompt = req["messages"][0]["content"]
+    schema = req["response_format"]["json_schema"]["schema"]
+    assert "この投稿の本文" in prompt and "勧誘している" in prompt
+    assert "(input の投稿)" not in prompt and "(stage1 の理由)" not in prompt
+    assert "宗教・マルチ商法等の勧誘行為" not in prompt
+    assert list(schema["properties"]) == ["actor_act", "exception"]
+    assert "none" in schema["properties"]["exception"]["enum"]
+
+
+# 確かめ直しのモデルは、環境変数で別に指定できる
+def test_verify_model_can_be_overridden(tmp_path, monkeypatch):
+    monkeypatch.setenv("JUDGE_VERIFY_MODEL", "bigger")
+    client = _client(WARN, {"actor_act": "誘っている", "exception": "none"}, PICK)
+
+    _detector(tmp_path, client).detect("入りませんか")
+
+    assert [c.kwargs["model"] for c in client.chat.completions.create.call_args_list] == ["m", "bigger", "m"]
+
+
+# 確かめ直しのプロンプトを持たない版（no_guess）は、これまでどおり 2 回の呼び出し
+def test_variant_without_verify_prompt_is_unchanged(tmp_path):
+    client = _client(WARN, PICK)
+
+    result = _detector(tmp_path, client, variant="no_guess").detect("入りませんか")
+
+    assert result.is_violation is True
+    assert _names(client) == ["warn_decision_cands", "article_choice"]
+    assert "verify" not in (result.details or {})
