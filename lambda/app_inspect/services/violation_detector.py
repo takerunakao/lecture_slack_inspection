@@ -160,6 +160,8 @@ class DetectionResult:
     # 違反かどうかを決められなかった（API の失敗、スキーマに合わない出力など）。
     # このとき is_violation は False だが「違反なし」ではない。呼び出し側は failed を先に見ること（ISS-01）
     failed: bool = False
+    # 1 段目が挙げた条文の候補（2 段の判定のときだけ）。条文の誤りが候補の段か選択の段かを見分けるための記録
+    candidates: Optional[list] = None
 
 
 class ViolationDetector:
@@ -275,6 +277,7 @@ class ViolationDetector:
             category=category,
             reason=reason,
             details=result.get("details"),
+            candidates=result.get("candidates"),
             failed=bool(result.get("failed", False)),
         )
 

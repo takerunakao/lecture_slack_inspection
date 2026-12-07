@@ -153,3 +153,10 @@ def test_verify_act_prompt_does_not_include_stage1_reason(tmp_path):
     _detector(tmp_path, client, variant="verify_act").detect("本文です")
     prompt = client.chat.completions.create.call_args_list[1].kwargs["messages"][0]["content"]
     assert "本文です" in prompt and "勧誘している" not in prompt
+
+
+# 1 段目の候補は、結果に記録する（条文の誤りがどの段で起きたかを見分けるため）
+def test_stage1_candidates_are_recorded_on_the_result(tmp_path):
+    client = _client(WARN, PICK)
+    result = _detector(tmp_path, client, variant="no_guess").detect("入りませんか")
+    assert result.candidates == ["11-v"]
