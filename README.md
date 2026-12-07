@@ -66,6 +66,7 @@
 | 本番の経路の切り替え | [`docs/research/20261207_bedrock_switch.md`](docs/research/20261207_bedrock_switch.md) | CDK のパラメータで Bedrock に切り替える手順。`bedrock:InvokeModel` の権限を足した |
 | 評価の拡張 | [`evals/`](evals/README.md) | Bedrock の方式と単価、開発用／検証用に分けた集計、検証用は集計値だけを出すオプション、判定の理由の記録 |
 | 自作の評価データ | [`evals/selfmade/`](evals/selfmade/README.md) | 架空の投稿 244 件（40 シナリオ × 6 言語 ＋ 言語混在 4 件） |
+| 評価の CI | [`.github/workflows/eval.yml`](.github/workflows/eval.yml) | 判定やプロンプトを変えた PR で、自作データ 124 件の評価を流し、取りこぼし・誤検知・失敗が上限を超えたら失敗にする。**講座の AWS 環境では OIDC プロバイダを登録できず、GitHub Actions の上ではまだ動かせていない**（手元では同じ判定を流せる。[`evals/README.md`](evals/README.md)） |
 
 改善版のプロンプト（`no_guess`）が上流と違う点は 3 つです。
 
