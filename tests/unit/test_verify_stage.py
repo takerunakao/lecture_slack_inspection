@@ -180,3 +180,13 @@ def test_article_choice_schema_is_unchanged_without_variant_file(tmp_path):
     _detector(tmp_path, client, variant="no_guess").detect("入りませんか")
     schema = client.chat.completions.create.call_args_list[1].kwargs["response_format"]["json_schema"]["schema"]
     assert list(schema["properties"]) == ["article_id", "reason"]
+
+
+# 版 cand5: 1 段目の候補を 5 つまで受け取る。既定と no_guess は 3 つのまま
+def test_cand5_variant_keeps_up_to_five_candidates(tmp_path):
+    ids = ["11-v", "11-xvi"]
+    assert _detector(tmp_path, _client(SAFE), variant="cand5").top_k == 5
+    assert _detector(tmp_path, _client(SAFE), variant="no_guess").top_k == 3
+    client = _client(dict(WARN, candidates=ids), PICK)
+    _detector(tmp_path, client, variant="cand5").detect("入りませんか")
+    assert "5 つ" in client.chat.completions.create.call_args_list[0].kwargs["messages"][0]["content"]
