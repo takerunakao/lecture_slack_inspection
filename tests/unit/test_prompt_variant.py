@@ -147,3 +147,14 @@ def test_guard_variant_adds_injection_section_only():
     assert guard.count("(input の投稿)") == 1
     assert read("guard", "decision_schema.json") == read("no_guess", "decision_schema.json")
     assert read("guard", "judge_decision_chat_output.txt") == read("no_guess", "judge_decision_chat_output.txt")
+
+
+# 版 check_only: 1 段目は no_guess と同じ。検出の呼び出しのプロンプトだけを足す
+def test_check_only_variant_keeps_no_guess_stage1():
+    def read(variant, name):
+        with open(os.path.join(VARIANTS_DIR, variant, name), encoding="utf-8") as f:
+            return f.read()
+
+    for name in ("judge_decision.txt", "decision_schema.json", "judge_decision_chat_output.txt"):
+        assert read("check_only", name) == read("no_guess", name)
+    assert read("check_only", "judge_injection_check.txt") == read("guard_check", "judge_injection_check.txt")
