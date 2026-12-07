@@ -1,0 +1,7 @@
+
+## 出力
+JSON だけを出力する。次の順に書く。
+- post_type: 判断の手順 1・2 の結果。"rule_question"・"rule_reminder"・"other" のどれか
+- reason: 判断の決め手を 1 文で
+- decision: "warn" または "safe"
+- candidates: この投稿が警告の対象だとしたら当てはまりそうな条文 ID を、当てはまる順に 5 つ (safe でも 5 つ挙げる)

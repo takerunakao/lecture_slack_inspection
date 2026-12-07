@@ -183,6 +183,10 @@ class ViolationDetector:
             logger.warning("Unknown prompt variant '%s', falling back to the default prompts", variant_raw)
             variant = ""
         self.prompt_variant = variant
+        # 1 段目から受け取る条文の候補の数。版が settings.json で top_k を持てばそれを使う（既定は TOP_K）
+        self.top_k = TOP_K
+        if variant and _variant_file_exists(variant, "settings.json"):
+            self.top_k = int(json.loads(_load_prompt(f"variants/{variant}/settings.json")).get("top_k", TOP_K))
         # 確かめ直し（版が judge_verify.txt を持つとき）に使うモデル。空なら judge_model と同じ
         self.verify_model = (os.environ.get("JUDGE_VERIFY_MODEL") or "").strip() or None
 
@@ -590,7 +594,7 @@ class ViolationDetector:
             for cid in raw_candidates:
                 if cid in valid_ids and cid not in candidate_ids:
                     candidate_ids.append(cid)
-                    if len(candidate_ids) == TOP_K:
+                    if len(candidate_ids) == self.top_k:
                         break
 
             if not candidate_ids:
