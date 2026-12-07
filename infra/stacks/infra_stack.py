@@ -469,15 +469,19 @@ class InfraStack(Stack):
         # APIメソッド1つに限定する。SecretAccessKeyはCfnOutputに出さず、
         # 払い出し直後にAWSコンソール/CLIで一度だけ確認してGASのScript
         # Propertiesへ転記する運用とする(コードやOutputに平文で残さない)。
-        gas_caller_user = iam.User(
-            self,
-            "OAuthAllowlistGasCallerUser",
-        )
-        gas_caller_access_key = iam.CfnAccessKey(
-            self,
-            "OAuthAllowlistGasCallerAccessKey",
-            user_name=gas_caller_user.user_name,
-        )
+        # IAM ユーザーを作れないアカウント（講座の検証用の環境など）では、
+        # `-c createGasCallerUser=false` を付けると、GAS 用のユーザーとアクセスキーを作らない。既定は作る
+        create_gas_caller_user = str(self.node.try_get_context("createGasCallerUser") or "true").lower() != "false"
+        if create_gas_caller_user:
+            gas_caller_user = iam.User(
+                self,
+                "OAuthAllowlistGasCallerUser",
+            )
+            gas_caller_access_key = iam.CfnAccessKey(
+                self,
+                "OAuthAllowlistGasCallerAccessKey",
+                user_name=gas_caller_user.user_name,
+            )
 
         # -----------------------------
         # 8. API Gateway (Slack エンドポイント)
@@ -553,12 +557,13 @@ class InfraStack(Stack):
             )
         )
 
-        gas_caller_user.add_to_policy(
-            iam.PolicyStatement(
-                actions=["execute-api:Invoke"],
-                resources=[oauth_allowlist_method.method_arn],
+        if create_gas_caller_user:
+            gas_caller_user.add_to_policy(
+                iam.PolicyStatement(
+                    actions=["execute-api:Invoke"],
+                    resources=[oauth_allowlist_method.method_arn],
+                )
             )
-        )
 
         # -----------------------------
         # 9. Outputs
@@ -608,11 +613,12 @@ class InfraStack(Stack):
         # SecretAccessKeyはCfnOutputに出さない(スタック情報に平文で残ってしまうため)。
         # AccessKeyIdだけを出力し、SecretAccessKeyはデプロイ直後にAWSコンソール/CLIで
         # 一度だけ確認してGASのScript Propertiesへ手動転記する。
-        CfnOutput(
-            self,
-            "OAuthAllowlistGasCallerAccessKeyId",
-            value=gas_caller_access_key.ref,
-            description="AccessKeyId for GAS to call /admin/oauth-allowlist with SigV4. "
-                         "SecretAccessKey is intentionally not output here; retrieve it once "
-                         "from the AWS Console/CLI right after deploy.",
-        )
+        if create_gas_caller_user:
+            CfnOutput(
+                self,
+                "OAuthAllowlistGasCallerAccessKeyId",
+                value=gas_caller_access_key.ref,
+                description="AccessKeyId for GAS to call /admin/oauth-allowlist with SigV4. "
+                             "SecretAccessKey is intentionally not output here; retrieve it once "
+                             "from the AWS Console/CLI right after deploy.",
+            )
