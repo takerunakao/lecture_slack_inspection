@@ -153,6 +153,35 @@ npx promptfoo view
 
 ---
 
+## CI で評価を流す（GitHub Actions）
+
+判定の処理かプロンプトを変えた PR で、評価を自動で流して、精度の低下に気づけるようにする仕組みです（`.github/workflows/eval.yml`）。
+
+| | 内容 |
+|---|---|
+| いつ流れるか | 判定のコード・プロンプト・条文・評価のコード・自作のデータ・上限のファイルを変えた PR。手動（`workflow_dispatch`）でも流せる |
+| データ | 自作の評価データ（`selfmade/`）のうち ja・en・sw・言語混在の 124 件（警告すべき 62・警告しない 62）。配布されたデータセットはリポジトリに無いので使わない |
+| 構成 | 採用した構成（Amazon Nova Lite ＋ 版 `no_guess`）。1 回で約 0.04 ドル、入力は約 50 万トークン |
+| 合否 | 取りこぼし・誤検知・判定の失敗の件数を、上限（`ci/gate.json`）と比べる（`promptfoo/check_gate.py`）。どれかが超えたら失敗 |
+| 上限の決め方 | 採用した構成の値（この 124 件で取りこぼし 2・誤検知 4・失敗 0）に、判定のゆらぎの分の余裕を足した（取りこぼし 4・誤検知 7・失敗 0）。上流のプロンプトに戻すと取りこぼしが 8 件になり、失敗になる |
+| 認証 | OIDC で IAM ロールを引き受ける。アクセスキーは置かない。ロールの ARN は Secrets の `AWS_EVAL_ROLE_ARN` |
+
+**今の状態: ワークフローと合否の判定はできているが、GitHub Actions の上ではまだ Bedrock を呼べていない。** 講座の AWS 環境の権限では、GitHub 用の OIDC プロバイダを登録できなかった（`iam:CreateOpenIDConnectProvider` が許可されていない）。`AWS_EVAL_ROLE_ARN` が無い間、ジョブは評価を流さずに正常終了する。同じ合否の判定は、手元で流せる。
+
+```bash
+cd evals/promptfoo
+python load_dataset.py ../selfmade/selfmade_posts.jsonl --languages ja,en,sw,mixed --output datasets/testcases.ci.yaml
+EVAL_PROMPT_VARIANT=no_guess npx promptfoo eval --filter-providers '^bedrock-nova-lite$' -t datasets/testcases.ci.yaml --no-cache -o output/ci.json
+python check_gate.py output/ci.json --gate ../ci/gate.json
+```
+
+OIDC プロバイダを登録できる環境では、次の 2 つを作って ARN を Secrets に入れれば、そのまま動く。
+
+- OIDC プロバイダ: `https://token.actions.githubusercontent.com`（audience は `sts.amazonaws.com`）
+- IAM ロール: 信頼ポリシーの `sub` を `repo:<所有者>/<リポジトリ>:pull_request` と `repo:<所有者>/<リポジトリ>:ref:refs/heads/main` に限る。権限は `bedrock:InvokeModel` を Nova Lite の推論プロファイルと基盤モデルにだけ付ける
+
+---
+
 ## 判定の失敗と再試行の扱い
 
 - 本番のコードは、判定の段が失敗すると黙って「違反なし」を返す（理由は「LLM判定エラー」で始まる）。評価ではこれを「判定の失敗」とし、`harness.py` が最大 2 回まで判定し直す。それでも失敗したものは `error` として記録する
