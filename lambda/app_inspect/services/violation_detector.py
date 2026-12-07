@@ -71,6 +71,49 @@ def _load_prompt(filename: str, default: str = "") -> str:
     return default
 
 
+_VARIANT_NAME_RE = re.compile(r"^[a-z0-9_]+$")
+
+
+def _variant_exists(variant: str) -> bool:
+    return bool(_VARIANT_NAME_RE.match(variant)) and os.path.isdir(os.path.join(_PROMPTS_DIR, "variants", variant))
+
+
+def _load_variant_prompt(variant: str, filename: str) -> str:
+    """プロンプトの版（prompts/variants/<版>/）にファイルがあればそれを、無ければ既定のものを返す"""
+    if variant:
+        text = _load_prompt(f"variants/{variant}/{filename}")
+        if text:
+            return text
+    return _load_prompt(filename)
+
+
+def _decision_schema(variant: str, article_ids: list) -> dict:
+    """1 段目（warn／safe の判定）の出力のスキーマ。
+
+    版に decision_schema.json があればそれを使う（項目を足す・順序を変えるため）。
+    candidates の enum は、そのときの条文の ID で埋める。decision と reason は必須。
+    """
+    raw = _load_variant_prompt(variant, "decision_schema.json") if variant else ""
+    if raw:
+        schema = json.loads(raw)
+        for key in ("decision", "reason", "candidates"):
+            if key not in schema.get("properties", {}):
+                raise ValueError(f"decision_schema.json に {key} がありません (variant={variant})")
+    else:
+        schema = {
+            "type": "object",
+            "properties": {
+                "decision": {"type": "string", "enum": ["warn", "safe"]},
+                "candidates": {"type": "array", "items": {"type": "string"}},
+                "reason": {"type": "string"},
+            },
+            "required": ["decision", "candidates", "reason"],
+            "additionalProperties": False,
+        }
+    schema["properties"]["candidates"]["items"]["enum"] = article_ids
+    return schema
+
+
 def _get_response_format() -> dict:
     """response_format を初回だけロード (無ければ json_object)"""
     global _RESPONSE_FORMAT_CACHE
@@ -116,9 +159,18 @@ class ViolationDetector:
         judge_model: str,
         articles_path: Optional[str] = None,
         detection_mode: Optional[str] = None,
+        prompt_variant: Optional[str] = None,
     ):
         self.client = openai_client
         self.judge_model = judge_model
+
+        # 2 段の判定（luna・bedrock）の 1 段目で使うプロンプトの版。空なら既定（上流のまま）
+        variant_raw = prompt_variant if prompt_variant is not None else os.environ.get("JUDGE_PROMPT_VARIANT")
+        variant = (variant_raw or "").strip().lower()
+        if variant and not _variant_exists(variant):
+            logger.warning("Unknown prompt variant '%s', falling back to the default prompts", variant_raw)
+            variant = ""
+        self.prompt_variant = variant
 
         mode_raw = detection_mode if detection_mode is not None else os.environ.get("DETECTION_MODE")
         mode = mode_raw.strip().lower() if mode_raw else ""
@@ -439,12 +491,13 @@ class ViolationDetector:
     def _judge_by_chat_pipeline(self, text: str, articles: list, label: str = "luna") -> dict:
         articles_text = _articles_text(articles)
 
-        template = _load_prompt("judge_decision.txt")
+        variant = self.prompt_variant
+        template = _load_variant_prompt(variant, "judge_decision.txt")
         part1 = _render_template(template, articles_text=articles_text).replace(
             _DECISION_TEXT_PLACEHOLDER, text
         )
         part2 = _load_prompt("article_guide.txt")
-        part3 = _load_prompt("judge_decision_chat_output.txt")
+        part3 = _load_variant_prompt(variant, "judge_decision_chat_output.txt")
         prompt = part1 + part2 + part3
 
         article_ids = [a["id"] for a in articles]
@@ -453,19 +506,7 @@ class ViolationDetector:
             "json_schema": {
                 "name": "warn_decision_cands",
                 "strict": True,
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "decision": {"type": "string", "enum": ["warn", "safe"]},
-                        "candidates": {
-                            "type": "array",
-                            "items": {"type": "string", "enum": article_ids},
-                        },
-                        "reason": {"type": "string"},
-                    },
-                    "required": ["decision", "candidates", "reason"],
-                    "additionalProperties": False,
-                },
+                "schema": _decision_schema(variant, article_ids),
             },
         }
 

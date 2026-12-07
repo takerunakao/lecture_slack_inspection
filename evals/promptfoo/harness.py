@@ -16,6 +16,8 @@ provider.py（promptfoo のプロバイダー）から使う。本番のコー�
   単価はリージョンで違うので、BEDROCK_PRICES はリージョンごとに持つ
 - 判定の理由（reason）。誤りの分析で、モデルが何を根拠に判定したかを読むため。「違反なし」のときは 1 段目の理由、
   「違反」のときは条文の選択（2 段目）の理由が入る
+- プロンプトの版（prompt_variant）。lambda/app_inspect/services/data/prompts/variants/<版>/ のプロンプトとスキーマで
+  1 段目を判定する。無い版を指定したら止める（本番のコードは既定に戻すが、評価では取り違えを防ぐ）
 - プロンプトは作業ツリーの版を使う（プロンプトを書き換えて改善を評価できるように）。prompts_from_head=True のときだけ
   HEAD の版を使う（このリポジトリの作業ツリーの judge_violation.txt が壊れていることがあるため。ISS-22）
 """
@@ -263,9 +265,13 @@ def cost_of(calls: list[dict]) -> float:
 
 
 def detect(text: str, mode: str = "decisions", model: str | None = None, retries: int = 2,
-           prompts_from_head: bool = False, region: str | None = None) -> dict:
+           prompts_from_head: bool = False, region: str | None = None,
+           prompt_variant: str | None = None) -> dict:
     """本番の ViolationDetector で 1 投稿を判定し、評価用の結果を返す（判定の失敗は error に入る）"""
     model = model or MODELS[mode]
+    prompt_variant = (prompt_variant or "").strip().lower()
+    if prompt_variant and not vd._variant_exists(prompt_variant):
+        raise ValueError(f"プロンプトの版がありません: {prompt_variant}")
     if mode == "bedrock":
         client = get_bedrock_client(region, prompts_from_head)
         if price_of({"api": "bedrock", "model": model, "region": client.region}) is None:
@@ -276,7 +282,8 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
     calls: list = []
     for attempt in range(retries + 1):
         _tl.calls = []
-        det = vd.ViolationDetector(openai_client=client, judge_model=model, detection_mode=mode)
+        det = vd.ViolationDetector(openai_client=client, judge_model=model, detection_mode=mode,
+                                    prompt_variant=prompt_variant)
         t0 = time.time()
         try:
             res = det.detect(text)
@@ -292,8 +299,8 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
         return {"error": None, "is_violation": bool(res.is_violation), "article_id": res.article_id,
                 "confidence": res.confidence, "method": res.method, "reason": res.reason, "latency_sec": sec,
                 "attempts": attempt + 1, "p_warn": dec.get("p_warn"), "article_top3": dec.get("article_top3"),
-                "calls": calls, "cost_usd": round(cost_of(calls), 7)}
+                "calls": calls, "cost_usd": round(cost_of(calls), 7), "prompt_variant": prompt_variant}
     return {"error": last_err, "is_violation": None, "article_id": None, "confidence": None, "method": None,
             "reason": None,
             "latency_sec": None, "attempts": retries + 1, "p_warn": None, "article_top3": None,
-            "calls": calls, "cost_usd": round(cost_of(calls), 7)}
+            "calls": calls, "cost_usd": round(cost_of(calls), 7), "prompt_variant": prompt_variant}

@@ -5,12 +5,15 @@ promptfooconfig.yml の providers の config:
   model: 判定のモデル（省略時は mode ごとの既定。decisions・luna は gpt-6-luna、llm_score は gpt-4o-mini、
          bedrock は us.amazon.nova-micro-v1:0）
   region: bedrock のときのリージョン（省略時は環境変数 BEDROCK_REGION、それも無ければ us-east-1）
+  prompt_variant: 1 段目のプロンプトの版（lambda/app_inspect/services/data/prompts/variants/ の下の名前）。
+                  省略時は環境変数 EVAL_PROMPT_VARIANT、それも無ければ既定のプロンプト
   prompts_from_head: true なら、プロンプトを git の HEAD の版から読む（既定は false＝作業ツリーの版）
 
 prompt には投稿の本文（{{text}}）が入る。output は JSON の dict（is_violation・article_id・error など。harness.detect）
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -24,7 +27,8 @@ def call_api(prompt: str, options: dict, context: dict) -> dict:
     mode = cfg.get("mode", "decisions")
     model = cfg.get("model") or None
     result = harness.detect(prompt, mode=mode, model=model, prompts_from_head=bool(cfg.get("prompts_from_head", False)),
-                            region=cfg.get("region") or None)
+                            region=cfg.get("region") or None,
+                            prompt_variant=cfg.get("prompt_variant") or os.environ.get("EVAL_PROMPT_VARIANT") or None)
     tokens_in = sum(c.get("in", 0) for c in result["calls"])
     tokens_out = sum(c.get("out", 0) for c in result["calls"])
     cached = sum(c.get("cached", 0) or 0 for c in result["calls"])
