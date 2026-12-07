@@ -160,6 +160,8 @@ class DetectionResult:
     # 違反かどうかを決められなかった（API の失敗、スキーマに合わない出力など）。
     # このとき is_violation は False だが「違反なし」ではない。呼び出し側は failed を先に見ること（ISS-01）
     failed: bool = False
+    # 1 段目が挙げた条文の候補（2 段の判定のときだけ）。条文の誤りが候補の段か選択の段かを見分けるための記録
+    candidates: Optional[list] = None
 
 
 class ViolationDetector:
@@ -275,6 +277,7 @@ class ViolationDetector:
             category=category,
             reason=reason,
             details=result.get("details"),
+            candidates=result.get("candidates"),
             failed=bool(result.get("failed", False)),
         )
 
@@ -350,28 +353,29 @@ class ViolationDetector:
             ]
         )
         guide = _load_prompt("article_guide.txt")
-        template = _load_prompt("judge_article.txt")
+        # 版が judge_article.txt・article_schema.json を持つときは、それを使う（無ければ既定）
+        template = _load_variant_prompt(self.prompt_variant, "judge_article.txt")
         prompt_template = _render_template(
             template, article_guide=guide, candidates_text=candidates_text
         )
         prompt = _render_template(prompt_template, text=text)
 
         candidate_ids = [c["id"] for c in candidates if "id" in c]
+        schema = {
+            "type": "object",
+            "properties": {
+                "article_id": {"type": "string", "enum": candidate_ids},
+                "reason": {"type": "string"},
+            },
+            "required": ["article_id", "reason"],
+            "additionalProperties": False,
+        }
+        if self.prompt_variant and _variant_file_exists(self.prompt_variant, "article_schema.json"):
+            schema = json.loads(_load_prompt(f"variants/{self.prompt_variant}/article_schema.json"))
+            schema["properties"]["article_id"]["enum"] = candidate_ids
         response_format = {
             "type": "json_schema",
-            "json_schema": {
-                "name": "article_choice",
-                "strict": True,
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "article_id": {"type": "string", "enum": candidate_ids},
-                        "reason": {"type": "string"},
-                    },
-                    "required": ["article_id", "reason"],
-                    "additionalProperties": False,
-                },
-            },
+            "json_schema": {"name": "article_choice", "strict": True, "schema": schema},
         }
 
         resp = self.client.chat.completions.create(
