@@ -56,3 +56,19 @@ def test_apigw_created():
             "Types": ["EDGE"]
         }
     })
+
+
+# 既定では、GAS 用の IAM ユーザーとアクセスキーを作る（上流のまま）
+def test_gas_caller_user_is_created_by_default():
+    template = _make_template()
+    template.resource_count_is("AWS::IAM::User", 1)
+    template.resource_count_is("AWS::IAM::AccessKey", 1)
+
+
+# IAM ユーザーを作れないアカウント向け: -c createGasCallerUser=false で作らない
+def test_gas_caller_user_can_be_skipped_by_context():
+    app = core.App(context={"createGasCallerUser": "false"})
+    template = assertions.Template.from_stack(InfraStack(app, "infra-nouser"))
+    template.resource_count_is("AWS::IAM::User", 0)
+    template.resource_count_is("AWS::IAM::AccessKey", 0)
+    assert "OAuthAllowlistGasCallerAccessKeyId" not in template.to_json().get("Outputs", {})
