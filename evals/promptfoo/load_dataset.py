@@ -70,14 +70,23 @@ def to_testcases(rows: list[dict], article_ids: set[str]) -> list[dict]:
     return cases
 
 
+def filter_languages(rows: list[dict], languages: list[str]) -> list[dict]:
+    """language の列が languages のどれかに一致する行だけを残す（評価の件数を絞るとき）"""
+    want = {x.strip() for x in languages if x.strip()}
+    return [r for r in rows if r.get("language") in want]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("dataset", type=Path)
     ap.add_argument("--output", type=Path, default=HERE / "datasets" / "testcases.yaml")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--languages", help="この言語の投稿だけにする（カンマ区切り。例: ja,en,sw,mixed）")
     a = ap.parse_args()
     article_ids = {x["id"] for x in json.loads(ARTICLES.read_text(encoding="utf-8"))["articles"]}
     rows = read_rows(a.dataset)
+    if a.languages:
+        rows = filter_languages(rows, a.languages.split(","))
     if a.limit:
         rows = rows[: a.limit]
     cases = to_testcases(rows, article_ids)

@@ -1,0 +1,5 @@
+{
+  "max_missed": 4,
+  "max_false_alarms": 7,
+  "max_failures": 0
+}
