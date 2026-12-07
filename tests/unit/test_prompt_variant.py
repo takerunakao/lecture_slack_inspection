@@ -113,3 +113,24 @@ def test_variant_fields_are_kept_in_details(tmp_path):
 
     client.chat.completions.create.return_value = _resp({"decision": "safe", "candidates": [], "reason": "雑談"})
     assert _detector(tmp_path, client).detect("こんにちは").details is None
+
+
+# 採用した版 no_guess: 投稿の種類を先に、判定を理由の後に書かせ、推測を理由にしない手順が入っている
+def test_no_guess_variant_has_post_type_first_and_no_guess_rule(tmp_path):
+    client = MagicMock()
+    client.chat.completions.create.return_value = _resp(
+        {"post_type": "other", "reason": "雑談", "decision": "safe", "candidates": []})
+
+    result = _detector(tmp_path, client, variant="no_guess").detect("こんにちは")
+
+    req = _stage1_request(client)
+    schema = req["response_format"]["json_schema"]["schema"]
+    prompt = req["messages"][0]["content"]
+    keys = list(schema["properties"])
+    assert keys[0] == "post_type"
+    assert keys.index("reason") < keys.index("decision") < keys.index("candidates")
+    assert schema["properties"]["post_type"]["enum"] == ["rule_question", "rule_reminder", "other"]
+    assert "推測は warn の理由にしない" in prompt
+    assert "rule_question と rule_reminder は safe" in prompt
+    assert result.is_violation is False
+    assert result.details == {"post_type": "other"}
