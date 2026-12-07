@@ -145,8 +145,33 @@ class InfraStack(Stack):
             "DetectionMode",
             type="String",
             default="auto",
-            allowed_values=["auto", "llm_score", "decisions", "luna"],
-            description="Violation detection mode (auto, llm_score, decisions, luna; auto resolves to llm_score if OPENAI_MODEL is gpt-4o-mini, otherwise decisions).",
+            allowed_values=["auto", "llm_score", "decisions", "luna", "bedrock"],
+            description="Violation detection mode (auto, llm_score, decisions, luna, bedrock; auto resolves to llm_score if OPENAI_MODEL is gpt-4o-mini, otherwise decisions; bedrock uses Amazon Bedrock with BedrockModelId).",
+        )
+
+        # DetectionMode=bedrock のときに使う。OpenAI の API キーは読まない
+        bedrock_model_id = CfnParameter(
+            self,
+            "BedrockModelId",
+            type="String",
+            default="us.amazon.nova-lite-v1:0",
+            description="Bedrock model ID or inference profile ID used when DetectionMode is bedrock.",
+        )
+
+        bedrock_region = CfnParameter(
+            self,
+            "BedrockRegion",
+            type="String",
+            default="us-east-1",
+            description="Region of the Bedrock runtime endpoint used when DetectionMode is bedrock.",
+        )
+
+        judge_prompt_variant = CfnParameter(
+            self,
+            "JudgePromptVariant",
+            type="String",
+            default="",
+            description="Prompt variant for the first judge stage (a directory name under prompts/variants, e.g. no_guess). Empty uses the default prompts.",
         )
 
         min_severity_to_alert = CfnParameter(
@@ -205,6 +230,9 @@ class InfraStack(Stack):
                 "NOTION_WS_LIST_DB_ID": notion_ws_list_db_id.value_as_string,
                 "OPENAI_MODEL": openai_model.value_as_string,
                 "DETECTION_MODE": detection_mode.value_as_string,
+                "BEDROCK_MODEL_ID": bedrock_model_id.value_as_string,
+                "BEDROCK_REGION": bedrock_region.value_as_string,
+                "JUDGE_PROMPT_VARIANT": judge_prompt_variant.value_as_string,
                 "MIN_SEVERITY_TO_ALERT": min_severity_to_alert.value_as_string,
                 "USE_MOCK_OPENAI": "false",
             },
@@ -330,6 +358,9 @@ class InfraStack(Stack):
                 "NOTION_DB_ID": notion_db_id.value_as_string,
                 "NOTION_ARTICLES_DB_ID": notion_articles_db_id.value_as_string,
                 "DETECTION_MODE": detection_mode.value_as_string,
+                "BEDROCK_MODEL_ID": bedrock_model_id.value_as_string,
+                "BEDROCK_REGION": bedrock_region.value_as_string,
+                "JUDGE_PROMPT_VARIANT": judge_prompt_variant.value_as_string,
                 "USE_MOCK_OPENAI": "false",
                 "BATCH_MAX_MESSAGES_PER_INVOKE": "2000",
                 "BATCH_SLEEP_MS": "100",
@@ -381,6 +412,18 @@ class InfraStack(Stack):
                 get_param_arn(notion_api_key_param_name.value_as_string),
             ],
         )
+
+        # DetectionMode=bedrock のときの判定（Converse API）。推論プロファイル（us. など）は、プロファイルと、
+        # 振り分け先の各リージョンの基盤モデルの両方に権限が要る
+        bedrock_policy = iam.PolicyStatement(
+            actions=["bedrock:InvokeModel"],
+            resources=[
+                f"arn:aws:bedrock:*:{self.account}:inference-profile/*",
+                "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
+            ],
+        )
+        lambda_a.add_to_role_policy(bedrock_policy)
+        lambda_e.add_to_role_policy(bedrock_policy)
 
         lambda_a.add_to_role_policy(runtime_policy)
         lambda_b.add_to_role_policy(runtime_policy)

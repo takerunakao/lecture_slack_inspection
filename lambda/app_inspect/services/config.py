@@ -21,6 +21,11 @@ class InspectConfig:
 
     use_mock_openai: bool
 
+    # 判定の方式（DETECTION_MODE）。bedrock のときは Amazon Bedrock で判定し、OpenAI の API キーは読まない
+    detection_mode: str = ""
+    bedrock_model_id: str = ""
+    bedrock_region: str = ""
+
 def load_signing_secret() -> str:
     return get_secret("SLACK_SIGNING_SECRET_PARAM_NAME")
 
@@ -41,10 +46,12 @@ def load_config(team_id: str) -> InspectConfig:
     if not alert_channel_id:
         raise RuntimeError(f"Missing alert channel ID for team {team_id}.")
 
+    detection_mode = _get_env("DETECTION_MODE").strip().lower()
+
     return InspectConfig(
         slack_bot_token=slack_bot_token,
         slack_signing_secret=load_signing_secret(),
-        openai_api_key=get_secret("OPENAI_API_KEY_PARAM_NAME"),
+        openai_api_key="" if detection_mode == "bedrock" else get_secret("OPENAI_API_KEY_PARAM_NAME"),
         notion_api_key=get_secret("NOTION_API_KEY_PARAM_NAME"),
         alert_private_channel_id=alert_channel_id,
         notion_db_id=_get_env("NOTION_DB_ID"),
@@ -54,4 +61,7 @@ def load_config(team_id: str) -> InspectConfig:
         openai_model=_get_env("OPENAI_MODEL"),
         min_severity_to_alert=_get_env("MIN_SEVERITY_TO_ALERT"),
         use_mock_openai=_get_env("USE_MOCK_OPENAI", default="false").lower() == "true",
+        detection_mode=detection_mode,
+        bedrock_model_id=_get_env("BEDROCK_MODEL_ID"),
+        bedrock_region=_get_env("BEDROCK_REGION"),
     )

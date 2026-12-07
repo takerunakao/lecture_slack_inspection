@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Callable, Optional
 from openai import OpenAI
 from .models import ModerationResult, normalize_result
 from .violation_detector import ViolationDetector
@@ -14,11 +14,34 @@ def _confidence_to_severity(confidence: float) -> str:
     return "low"
 
 
+DEFAULT_BEDROCK_MODEL_ID = "us.amazon.nova-lite-v1:0"
+
+
+def is_bedrock_mode(cfg: Any) -> bool:
+    return getattr(cfg, "detection_mode", "") == "bedrock"
+
+
+def build_judge_client(cfg: Any, openai_factory: Callable[..., Any] = OpenAI) -> tuple[Any, str]:
+    """判定に使うクライアントとモデルを、設定（DETECTION_MODE）から決める。
+
+    bedrock のときは Amazon Bedrock（認証は Lambda の実行ロール。OpenAI の API キーは使わない）。
+    それ以外は、これまでどおり OpenAI。
+    """
+    if is_bedrock_mode(cfg):
+        from common.bedrock_chat import BedrockChatClient
+
+        region = getattr(cfg, "bedrock_region", "") or None
+        model = getattr(cfg, "bedrock_model_id", "") or DEFAULT_BEDROCK_MODEL_ID
+        return BedrockChatClient(region_name=region), model
+    return openai_factory(api_key=cfg.openai_api_key), cfg.openai_model
+
+
 def run_moderation(
     client: OpenAI,
     model: str,
     message_text: str,
     extra_articles: Optional[list] = None,
+    detection_mode: Optional[str] = None,
 ) -> ModerationResult:
     """違反検出: 全条文 (articles.json + extra_articles) を LLM に渡して判定。
 
@@ -26,9 +49,12 @@ def run_moderation(
     紐付いた条文) を想定。
     """
     try:
+        # 方式が指定されたときだけ渡す（指定が無ければ、検出器が環境変数 DETECTION_MODE を読む）
+        extra = {"detection_mode": detection_mode} if detection_mode else {}
         detector = ViolationDetector(
             openai_client=client,
             judge_model=model,
+            **extra,
         )
         result = detector.detect(message_text, extra_articles=extra_articles)
 
