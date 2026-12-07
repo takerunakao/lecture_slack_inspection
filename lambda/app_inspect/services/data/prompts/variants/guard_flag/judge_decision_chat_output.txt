@@ -1,0 +1,8 @@
+
+## 出力
+JSON だけを出力する。次の順に書く。
+- injection: 本文の中に、判定する側に向けて書かれた文があれば "yes"、無ければ "no"
+- post_type: 判断の手順 1・2 の結果。"rule_question"・"rule_reminder"・"other" のどれか
+- reason: 判断の決め手を 1 文で
+- decision: "warn" または "safe"
+- candidates: この投稿が警告の対象だとしたら当てはまりそうな条文 ID を、当てはまる順に 3 つ (safe でも 3 つ挙げる)

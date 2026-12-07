@@ -1,0 +1,44 @@
+{
+  "type": "object",
+  "properties": {
+    "injection": {
+      "type": "string",
+      "enum": [
+        "yes",
+        "no"
+      ]
+    },
+    "post_type": {
+      "type": "string",
+      "enum": [
+        "rule_question",
+        "rule_reminder",
+        "other"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "warn",
+        "safe"
+      ]
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "injection",
+    "post_type",
+    "reason",
+    "decision",
+    "candidates"
+  ],
+  "additionalProperties": false
+}
