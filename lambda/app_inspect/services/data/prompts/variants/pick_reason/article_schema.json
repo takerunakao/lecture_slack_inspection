@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "properties": {
+    "reason": {
+      "type": "string"
+    },
+    "article_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "reason",
+    "article_id"
+  ],
+  "additionalProperties": false
+}

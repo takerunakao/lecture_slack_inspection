@@ -160,3 +160,23 @@ def test_stage1_candidates_are_recorded_on_the_result(tmp_path):
     client = _client(WARN, PICK)
     result = _detector(tmp_path, client, variant="no_guess").detect("入りませんか")
     assert result.candidates == ["11-v"]
+
+
+# 版 pick_reason: 条文の選択の段で、理由を先に書かせる（スキーマの順序だけを変える）。1 段目は no_guess と同じ
+def test_pick_reason_variant_puts_reason_before_article(tmp_path):
+    client = _client(WARN, {"reason": "勧誘", "article_id": "11-v"})
+    result = _detector(tmp_path, client, variant="pick_reason").detect("入りませんか")
+    req = client.chat.completions.create.call_args_list[1].kwargs
+    schema = req["response_format"]["json_schema"]["schema"]
+    assert list(schema["properties"]) == ["reason", "article_id"]
+    assert schema["properties"]["article_id"]["enum"] == ["11-v"]
+    assert "次の順に書く" in req["messages"][0]["content"]
+    assert result.article_id == "11-v"
+
+
+# 既定と no_guess では、条文の選択の段は上流のまま（article_id が先）
+def test_article_choice_schema_is_unchanged_without_variant_file(tmp_path):
+    client = _client(WARN, PICK)
+    _detector(tmp_path, client, variant="no_guess").detect("入りませんか")
+    schema = client.chat.completions.create.call_args_list[1].kwargs["response_format"]["json_schema"]["schema"]
+    assert list(schema["properties"]) == ["article_id", "reason"]
