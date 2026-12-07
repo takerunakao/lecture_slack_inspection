@@ -9,6 +9,7 @@ from ..components.slack_identity import resolve_slack_identity
 from ..components.slack_notifier import (
     send_edit_closed_reply,
     send_edit_still_violation_reply,
+    send_judge_failed_alert,
     send_new_violation_alert,
 )
 from .models import InspectEvent, ModerationResult, severity_rank
@@ -158,6 +159,43 @@ def _create_violation_record_and_alert(
     return {"statusCode": 200, "body": "ok"}
 
 
+def _notify_judge_failed(
+    *,
+    context: Any,
+    cfg: Any,
+    inspect_event: InspectEvent,
+    slack_client: Any,
+    result: ModerationResult,
+    edited: bool,
+) -> dict:
+    """判定できなかった投稿を管理者に知らせる。記録（Notion）と状態の変更はしない。人が目で確かめる"""
+    post_link = None
+    try:
+        post_link = slack_client.chat_getPermalink(
+            channel=inspect_event.channel_id,
+            message_ts=inspect_event.message_ts,
+        ).get("permalink")
+    except Exception as e:
+        log_error(context, action="judge_failed_permalink", error=e)
+
+    try:
+        send_judge_failed_alert(
+            slack_client=slack_client,
+            cfg=cfg,
+            raw_user_id=inspect_event.user_id,
+            raw_channel_id=inspect_event.channel_id,
+            post_text=inspect_event.text,
+            post_link=post_link,
+            error_text=result.rationale,
+            edited=edited,
+        )
+        log_info(context, action="judge_failed_alert", result="sent", message_ts=inspect_event.message_ts)
+    except Exception as e:
+        # 通知も失敗した場合は、ログ（と handler が出す DetectionFailed のメトリクス）だけが残る
+        log_error(context, action="judge_failed_alert", error=e, message_ts=inspect_event.message_ts)
+    return {"statusCode": 200, "body": "judge_failed"}
+
+
 def handle_new_message(
     *,
     context: Any,
@@ -168,6 +206,12 @@ def handle_new_message(
     moderate_text: Callable[[str], ModerationResult],
 ) -> dict:
     result = moderate_text(inspect_event.text)
+
+    if getattr(result, "judge_failed", False) is True:
+        return _notify_judge_failed(
+            context=context, cfg=cfg, inspect_event=inspect_event,
+            slack_client=slack_client, result=result, edited=False,
+        )
 
     if not result.is_violation or severity_rank(result.severity) < severity_rank(cfg.min_severity_to_alert):
         log_info(context, action="judge", result="not_violation")
@@ -197,6 +241,14 @@ def handle_edited_message(
     moderate_text: Callable[[str], ModerationResult],
 ) -> dict:
     result = moderate_text(inspect_event.text)
+
+    if getattr(result, "judge_failed", False) is True:
+        # 判定できなかったときは、状態を動かさない（「違反なし」と読むと、対応中の違反を編集で解消済みにしてしまう）
+        return _notify_judge_failed(
+            context=context, cfg=cfg, inspect_event=inspect_event,
+            slack_client=slack_client, result=result, edited=True,
+        )
+
     existing_page = notion.find_violation_by_message_ts(inspect_event.message_ts)
 
     decision = decide_edit_transition(

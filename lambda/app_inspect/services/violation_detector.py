@@ -152,6 +152,9 @@ class DetectionResult:
     reason: str
     # 1 段目の出力のうち、プロンプトの版が足した項目（判定の途中の確認）。既定の版では None
     details: Optional[dict] = None
+    # 違反かどうかを決められなかった（API の失敗、スキーマに合わない出力など）。
+    # このとき is_violation は False だが「違反なし」ではない。呼び出し側は failed を先に見ること（ISS-01）
+    failed: bool = False
 
 
 class ViolationDetector:
@@ -265,6 +268,7 @@ class ViolationDetector:
             category=category,
             reason=reason,
             details=result.get("details"),
+            failed=bool(result.get("failed", False)),
         )
 
     def _normalize_article_id(self, article_id: Optional[str]) -> Optional[str]:
@@ -326,6 +330,7 @@ class ViolationDetector:
                 "article_id": None,
                 "category": None,
                 "reason": f"LLM判定エラー: {e}",
+                "failed": True,
             }
 
     def _choose_article(self, text: str, candidates: list[dict]) -> dict:
@@ -574,4 +579,5 @@ class ViolationDetector:
                 "article_id": None,
                 "category": None,
                 "reason": f"LLM判定エラー: {e}",
+                "failed": True,
             }

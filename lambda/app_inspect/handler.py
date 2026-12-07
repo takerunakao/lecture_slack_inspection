@@ -75,6 +75,10 @@ def _build_moderation_executor(
             )
 
         emit_metric(context, "InferenceLatencyMs", inference_timer.ms(), unit="Milliseconds")
+        if getattr(result, "judge_failed", False) is True:
+            # 判定できなかった投稿は「違反なし」と混ぜない。ログとメトリクスに残す（管理者への通知は inspection_flow）
+            log_error(context, action="judge_failed", error=RuntimeError(result.rationale))
+            emit_metric(context, "DetectionFailed", 1)
         return result
 
     return _moderate

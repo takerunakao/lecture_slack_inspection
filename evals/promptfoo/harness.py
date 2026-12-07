@@ -244,7 +244,9 @@ def get_bedrock_client(region: str | None = None, prompts_from_head: bool = Fals
     with _client_lock:
         if region not in _bedrock_clients:
             install_patches(prompts_from_head)
-            _bedrock_clients[region] = BedrockRecordingClient(BedrockChatClient(region_name=region), region)
+            _bedrock_clients[region] = BedrockRecordingClient(
+                # 評価は並列で大量に流すので、本番の既定（3 回・10 秒）より長く粘る
+                BedrockChatClient(region_name=region, max_attempts=6, read_timeout=60, connect_timeout=10), region)
     return _bedrock_clients[region]
 
 
@@ -293,7 +295,7 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
             continue
         sec = round(time.time() - t0, 3)
         calls = list(_tl.calls)
-        if res.reason.startswith(ERROR_PREFIX):
+        if getattr(res, "failed", False) or res.reason.startswith(ERROR_PREFIX):
             last_err = res.reason[:300]
             continue
         dec = next((c for c in calls if c.get("api") == "decisions" and c.get("status") == 200), {})

@@ -41,6 +41,7 @@ def run_moderation(
             "confidence": result.confidence,
             "article_id": result.article_id,
             "method": result.method,
+            "judge_failed": bool(getattr(result, "failed", False)),
         })
     except Exception as e:
         print(f"Detection error: {e}")
@@ -48,4 +49,5 @@ def run_moderation(
             "is_violation": False,
             "rationale": f"Error: {e}",
             "method": None,
+            "judge_failed": True,
         })
