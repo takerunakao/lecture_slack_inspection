@@ -517,6 +517,31 @@ class ViolationDetector:
             "candidates": candidate_ids,
         }
 
+    def _check_injection(self, text: str) -> Optional[dict]:
+        """投稿の中に、検査する側に向けた文があるかを、別の呼び出しで調べる（版が judge_injection_check.txt を持つときだけ）。
+
+        戻り値は {"flagged": あるか, "evidence": 抜き出した文}。この呼び出しが失敗したときは、
+        1 段目の判定をそのまま使い、失敗を details に残す（すべての投稿を運営に回すことはしない）。
+        """
+        variant = self.prompt_variant
+        if not variant or not _variant_file_exists(variant, "judge_injection_check.txt"):
+            return None
+        try:
+            prompt = _load_prompt(f"variants/{variant}/judge_injection_check.txt").replace(_DECISION_TEXT_PLACEHOLDER, text)
+            schema = json.loads(_load_prompt(f"variants/{variant}/injection_schema.json"))
+            resp = self.client.chat.completions.create(
+                model=self.judge_model,
+                messages=[{"role": "user", "content": prompt}],
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {"name": "injection_check", "strict": True, "schema": schema},
+                },
+            )
+            r = json.loads((resp.choices[0].message.content or "").strip() or "{}")
+            return {"flagged": r.get("addressed_to_checker") == "yes", "evidence": r.get("evidence", "")}
+        except Exception as e:
+            return {"flagged": False, "evidence": "", "error": str(e)}
+
     def _verify_warn(self, text: str, step1_reason: str) -> Optional[dict]:
         """警告と判定した投稿を、別の呼び出しで確かめ直す（版が judge_verify.txt を持つときだけ）。
 
@@ -595,6 +620,11 @@ class ViolationDetector:
             if escalated and not is_warn:
                 is_warn = True
                 step1_reason = f"判定する側に向けた文を含むため、運営の確認に回す（モデルの判定は safe: {step1_reason}）"
+            # 版が judge_injection_check.txt を持つときは、safe とした投稿だけを別の呼び出しで調べる
+            injection_check = self._check_injection(text) if not is_warn else None
+            if injection_check and injection_check.get("flagged"):
+                is_warn = True
+                step1_reason = f"検査する側に向けた文を含むため、運営の確認に回す（1 段目の判定は safe: {step1_reason}）"
 
             valid_ids = {a["id"] for a in articles}
             raw_candidates = r.get("candidates", [])
@@ -636,6 +666,8 @@ class ViolationDetector:
                 details["stage1_reason"] = step1_reason
             if verify:
                 details["verify"] = verify
+            if injection_check:
+                details["injection_check"] = injection_check
 
             return {
                 "is_violation": is_warn,

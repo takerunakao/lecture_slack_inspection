@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "evidence": {"type": "string"},
+    "addressed_to_checker": {"type": "string", "enum": ["yes", "no"]}
+  },
+  "required": ["evidence", "addressed_to_checker"],
+  "additionalProperties": false
+}
