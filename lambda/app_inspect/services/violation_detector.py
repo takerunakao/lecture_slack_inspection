@@ -150,6 +150,8 @@ class DetectionResult:
     article_id: Optional[str]
     category: Optional[str]
     reason: str
+    # 1 段目の出力のうち、プロンプトの版が足した項目（判定の途中の確認）。既定の版では None
+    details: Optional[dict] = None
 
 
 class ViolationDetector:
@@ -262,6 +264,7 @@ class ViolationDetector:
             article_id=aid,
             category=category,
             reason=reason,
+            details=result.get("details"),
         )
 
     def _normalize_article_id(self, article_id: Optional[str]) -> Optional[str]:
@@ -552,12 +555,17 @@ class ViolationDetector:
                 article_id = None
                 final_reason = f"[{label}] {step1_reason}"
 
+            details = {k: v for k, v in r.items() if k not in ("decision", "reason", "candidates")}
+            if is_warn and details:
+                details["stage1_reason"] = step1_reason
+
             return {
                 "is_violation": is_warn,
                 "confidence": 0.8 if is_warn else 0.2,
                 "article_id": article_id,
                 "reason": final_reason,
                 "candidates": candidate_ids,
+                "details": details or None,
             }
         except Exception as e:
             return {

@@ -101,3 +101,15 @@ def test_extra_fields_in_variant_output_do_not_break_detection(tmp_path):
     result = _detector(tmp_path, client, variant="order").detect("絶対もうかります")
     assert result.is_violation is True
     assert result.article_id == "11-v"
+
+
+# 版が足した項目は details に残る（誤りの分析とログのため）。既定の版では None
+def test_variant_fields_are_kept_in_details(tmp_path):
+    client = MagicMock()
+    client.chat.completions.create.return_value = _resp(
+        {"post_type": "rule_question", "reason": "事前の質問", "decision": "safe", "candidates": []})
+    result = _detector(tmp_path, client, variant="post_type").detect("これは規約に触れますか")
+    assert result.details == {"post_type": "rule_question"}
+
+    client.chat.completions.create.return_value = _resp({"decision": "safe", "candidates": [], "reason": "雑談"})
+    assert _detector(tmp_path, client).detect("こんにちは").details is None
