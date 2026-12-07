@@ -101,9 +101,29 @@ npx promptfoo eval --filter-first-n 5 --no-cache -o output/smoke.json
 
 - `--no-cache` を付ける（同じ投稿の 2 回目以降も実際に判定させるため）
 - 同時に判定する数は `promptfooconfig.yml` の `workers`（既定 4）。スロットリング（429）が多いときは下げる
+- Amazon Bedrock の方式（`bedrock-nova-micro`・`bedrock-nova-lite`）だけを流すときは `--filter-providers` で選ぶ（下の「Amazon Bedrock で流す」）
 - 方式を替えるときは `promptfooconfig.yml` の `config.mode`（と `model`）を変える。複数の方式を並べて比べるなら、`providers` に `label` を変えて並べる
 - `--share` は使わない（結果に投稿の本文が入るため、外部に送らない）
 - 費用の目安: 新方式で 258 件 × 1 回あたり約 0.14 ドル
+
+### Amazon Bedrock で流す
+
+`mode: bedrock` は、経路B（`luna`）と同じ 2 段の判定を Bedrock のモデルで行います（`lambda/common/bedrock_chat.py`）。OpenAI の API キーは要りません。認証は AWS の標準の方法です。
+
+```bash
+export AWS_PROFILE=<Bedrock を呼べるプロファイル>
+
+# モデルごとに結果のファイルを分ける（summarize.py は 1 つのファイルを 1 つの方式として集計する）
+npx promptfoo eval --filter-providers '^bedrock-nova-micro$' --no-cache -o output/nova_micro.json
+npx promptfoo eval --filter-providers '^bedrock-nova-lite$' --no-cache -o output/nova_lite.json
+
+# 開発用のデータだけで流す（split_dataset.py で分けたもの）
+npx promptfoo eval --filter-providers '^bedrock-nova-micro$' -t datasets/testcases.dev.yaml --no-cache -o output/nova_micro_dev.json
+```
+
+- リージョンは `promptfooconfig.yml` の `config.region`（省略時は環境変数 `BEDROCK_REGION`、それも無ければ `us-east-1`）。単価はリージョンで違うので、`harness.py` の `BEDROCK_PRICES` はリージョンごとに持つ。単価が未登録のモデルは、費用が 0 と記録されないように止める
+- Nova Micro／Lite は JSON スキーマの出力を保証しない。ツールの呼び出しを強制し、返ってきた JSON を検証して、合わなければやり直す。やり直しても合わなければ「判定の失敗」になる。結果の `calls` の `schema_attempts` が、その呼び出しで何回目に合ったかを示す
+- スロットリングは boto3 の再試行（adaptive、最大 6 回）に任せる
 
 ### 結果の見方
 

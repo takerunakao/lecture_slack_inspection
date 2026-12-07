@@ -175,9 +175,9 @@ def test_runtime_exception_propagates():
         _create(client)
 
 
-# ---- ViolationDetector と組み合わせる（経路B = DETECTION_MODE=luna。判定のコードは変えていない） ----
+# ---- ViolationDetector と組み合わせる（DETECTION_MODE=bedrock。経路B と同じ 2 段の判定） ----
 
-def _detector(runtime, tmp_path):
+def _detector(runtime, tmp_path, mode="bedrock"):
     articles = {"articles": [
         {"id": "11-v", "article": "第11条(v)", "content": "宗教・マルチ商法等の勧誘行為", "category": "勧誘行為"},
         {"id": "11-xvi", "article": "第11条(xvi)", "content": "その他不適切な行為", "category": "不適切行為"},
@@ -188,7 +188,7 @@ def _detector(runtime, tmp_path):
         openai_client=BedrockChatClient(bedrock_runtime=runtime),
         judge_model=MODEL,
         articles_path=str(path),
-        detection_mode="luna",
+        detection_mode=mode,
     )
 
 
@@ -204,6 +204,8 @@ def test_detector_warn_runs_two_stages_on_bedrock(tmp_path):
     assert result.is_violation is True
     assert result.article_id == "11-v"
     assert result.category == "勧誘行為"
+    assert result.method == "Bedrock"
+    assert "[bedrock] マルチ商法の勧誘" in result.reason
     assert runtime.converse.call_count == 2
     # 2 段目の条文の選択は、1 段目の候補だけを enum にする
     stage2 = runtime.converse.call_args_list[1].kwargs["toolConfig"]["tools"][0]["toolSpec"]
@@ -230,3 +232,14 @@ def test_detector_reports_judge_error_when_schema_never_matches(tmp_path):
     result = _detector(runtime, tmp_path).detect("あいまいな投稿")
 
     assert result.reason.startswith("LLM判定エラー")
+
+
+# 既存の luna の経路にこのクライアントを渡しても動く（判定の中身は同じ。method と理由の印だけが違う）
+def test_detector_luna_mode_also_works_with_bedrock_client(tmp_path):
+    runtime = MagicMock()
+    runtime.converse.side_effect = [_tool_response({"decision": "safe", "candidates": [], "reason": "雑談"})]
+
+    result = _detector(runtime, tmp_path, mode="luna").detect("今日の講義よかったです")
+
+    assert result.method == "Luna"
+    assert result.reason == "[luna] 雑談"
