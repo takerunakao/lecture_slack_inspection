@@ -8,7 +8,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "evals" / "promptfoo"))
 
 import check_gate  # noqa: E402
-import load_dataset  # noqa: E402
 
 GATE = {"max_missed": 1, "max_false_alarms": 2, "max_failures": 0}
 
@@ -82,7 +81,11 @@ def test_main_exit_code_and_summary(tmp_path, monkeypatch):
     assert check_gate.main() == 0
 
 
+# load_dataset.py は PyYAML を使う。入っていない環境では、このテストだけを飛ばす
 def test_filter_languages_keeps_only_requested():
+    pytest.importorskip("yaml")
+    import load_dataset
+
     rows = [{"id": "a", "language": "ja"}, {"id": "b", "language": "fr"}, {"id": "c", "language": "mixed"}]
     assert [r["id"] for r in load_dataset.filter_languages(rows, ["ja", " mixed "])] == ["a", "c"]
 
