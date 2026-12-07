@@ -11,6 +11,9 @@ provider.py（promptfoo のプロバイダー）から使う。本番のコー�
   条文を None にするので、取りこぼしの分析のために残す
 - 判定の失敗の印。今のコードは判定の失敗を「違反なし」にし、理由が「LLM判定エラー」で始まる結果を返す（ISS-01）。
   評価では、これを "error" として「違反なし」と混ぜない
+- Amazon Bedrock の方式（mode=bedrock）。クライアントは common.bedrock_chat.BedrockChatClient。呼び出しの記録は
+  OpenAI の Chat Completions と同じ形（api は "bedrock"）で、リージョンと、スキーマに合わずにやり直した回数も残す。
+  単価はリージョンで違うので、BEDROCK_PRICES はリージョンごとに持つ
 - プロンプトは作業ツリーの版を使う（プロンプトを書き換えて改善を評価できるように）。prompts_from_head=True のときだけ
   HEAD の版を使う（このリポジトリの作業ツリーの judge_violation.txt が壊れていることがあるため。ISS-22）
 """
@@ -31,8 +34,11 @@ import requests  # noqa: E402
 from openai import OpenAI  # noqa: E402
 
 import app_inspect.services.violation_detector as vd  # noqa: E402
+from common.bedrock_chat import BedrockChatClient  # noqa: E402
 
-MODELS = {"decisions": "gpt-6-luna", "luna": "gpt-6-luna", "llm_score": "gpt-4o-mini"}
+MODELS = {"decisions": "gpt-6-luna", "luna": "gpt-6-luna", "llm_score": "gpt-4o-mini",
+          "bedrock": "us.amazon.nova-micro-v1:0"}
+DEFAULT_BEDROCK_REGION = "us-east-1"
 ERROR_PREFIX = "LLM判定エラー"
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 RETRY_WAIT_SEC = 3.0
@@ -45,7 +51,38 @@ PRICES = {
     ("chat", "gpt-4o-mini"): {"in": 0.15, "cached": 0.075, "out": 0.60},
 }
 
+# Bedrock の単価。USD / 100 万トークン。標準のオンデマンド、テキスト
+# （AWS の公開料金一覧 Price List の AmazonBedrock、公開日 2026-11-25）
+# リージョンをまたぐ推論プロファイル（us. など）は、呼び出し元のリージョンの単価で課金される
+BEDROCK_PRICES = {
+    "us-east-1": {
+        "amazon.nova-micro-v1:0": {"in": 0.035, "cached": 0.00875, "out": 0.14},
+        "amazon.nova-lite-v1:0": {"in": 0.06, "cached": 0.015, "out": 0.24},
+        "amazon.nova-pro-v1:0": {"in": 0.80, "cached": 0.20, "out": 3.20},
+        "amazon.nova-2-lite-v1:0": {"in": 0.33, "cached": 0.0825, "out": 2.75},
+    },
+    "ap-northeast-1": {
+        "amazon.nova-micro-v1:0": {"in": 0.042, "cached": 0.0105, "out": 0.168},
+        "amazon.nova-lite-v1:0": {"in": 0.072, "cached": 0.018, "out": 0.288},
+        "amazon.nova-pro-v1:0": {"in": 0.96, "cached": 0.24, "out": 3.84},
+        "amazon.nova-2-lite-v1:0": {"in": 0.396, "cached": 0.099, "out": 3.311},
+    },
+}
+_PROFILE_PREFIXES = ("us.", "eu.", "apac.", "jp.", "global.")
+
 _tl = threading.local()
+
+
+def bedrock_base_model(model: str) -> str:
+    """推論プロファイルの ID（us.amazon.nova-micro-v1:0 など）から、単価の表のモデル ID を得る"""
+    for prefix in _PROFILE_PREFIXES:
+        if model.startswith(prefix):
+            return model[len(prefix):]
+    return model
+
+
+def bedrock_region(region: str | None = None) -> str:
+    return region or os.environ.get("BEDROCK_REGION") or DEFAULT_BEDROCK_REGION
 
 
 def _calls() -> list:
@@ -55,22 +92,33 @@ def _calls() -> list:
 
 
 class _Completions:
-    def __init__(self, real):
+    def __init__(self, real, api: str = "chat", extra: dict | None = None):
         self._real = real
+        self._api = api
+        self._extra = extra or {}
 
     def create(self, **kw):
         t0 = time.time()
-        resp = self._real.create(**kw)
+        try:
+            resp = self._real.create(**kw)
+        except Exception as e:
+            if self._api == "bedrock":  # 失敗した呼び出しも残す（スロットリングやスキーマの不一致を後で数えるため）
+                _calls().append({"api": self._api, "model": kw.get("model"), "in": 0, "cached": 0, "out": 0,
+                                 "sec": round(time.time() - t0, 3), "error": type(e).__name__, **self._extra})
+            raise
         u = resp.usage
         cached = getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0) or 0
-        _calls().append({"api": "chat", "model": kw.get("model"), "in": u.prompt_tokens, "cached": cached,
-                         "out": u.completion_tokens, "sec": round(time.time() - t0, 3)})
+        rec = {"api": self._api, "model": kw.get("model"), "in": u.prompt_tokens, "cached": cached,
+               "out": u.completion_tokens, "sec": round(time.time() - t0, 3), **self._extra}
+        if self._api == "bedrock":
+            rec["schema_attempts"] = getattr(resp, "attempts", 1)
+        _calls().append(rec)
         return resp
 
 
 class _Chat:
-    def __init__(self, real):
-        self.completions = _Completions(real.completions)
+    def __init__(self, real, api: str = "chat", extra: dict | None = None):
+        self.completions = _Completions(real.completions, api, extra)
 
 
 class RecordingClient:
@@ -160,7 +208,19 @@ def load_api_key() -> str:
     raise RuntimeError("OPENAI_API_KEY（または .env の LLM_API_KEY）がありません")
 
 
+class BedrockRecordingClient:
+    """BedrockChatClient の呼び出しを記録する。api_key は無い（Decisions API の経路では使えない）"""
+
+    api_key = None
+
+    def __init__(self, real: BedrockChatClient, region: str):
+        self._real = real
+        self.region = region
+        self.chat = _Chat(real.chat, api="bedrock", extra={"region": region})
+
+
 _client = None
+_bedrock_clients: dict[str, BedrockRecordingClient] = {}
 _client_lock = threading.Lock()
 
 
@@ -173,10 +233,26 @@ def get_client(prompts_from_head: bool = False) -> RecordingClient:
     return _client
 
 
+def get_bedrock_client(region: str | None = None, prompts_from_head: bool = False) -> BedrockRecordingClient:
+    """認証は AWS の標準の方法（AWS_PROFILE など）。リージョンは引数 → 環境変数 BEDROCK_REGION → us-east-1"""
+    region = bedrock_region(region)
+    with _client_lock:
+        if region not in _bedrock_clients:
+            install_patches(prompts_from_head)
+            _bedrock_clients[region] = BedrockRecordingClient(BedrockChatClient(region_name=region), region)
+    return _bedrock_clients[region]
+
+
+def price_of(call: dict) -> dict | None:
+    if call.get("api") == "bedrock":
+        return BEDROCK_PRICES.get(call.get("region"), {}).get(bedrock_base_model(call.get("model") or ""))
+    return PRICES.get((call.get("api"), call.get("model")))
+
+
 def cost_of(calls: list[dict]) -> float:
     total = 0.0
     for c in calls:
-        p = PRICES.get((c.get("api"), c.get("model")))
+        p = price_of(c)
         if not p:
             continue
         cached = c.get("cached", 0) or 0
@@ -185,10 +261,15 @@ def cost_of(calls: list[dict]) -> float:
 
 
 def detect(text: str, mode: str = "decisions", model: str | None = None, retries: int = 2,
-           prompts_from_head: bool = False) -> dict:
+           prompts_from_head: bool = False, region: str | None = None) -> dict:
     """本番の ViolationDetector で 1 投稿を判定し、評価用の結果を返す（判定の失敗は error に入る）"""
     model = model or MODELS[mode]
-    client = get_client(prompts_from_head)
+    if mode == "bedrock":
+        client = get_bedrock_client(region, prompts_from_head)
+        if price_of({"api": "bedrock", "model": model, "region": client.region}) is None:
+            raise ValueError(f"単価が未登録です（費用が 0 と記録されるのを防ぐ）: {model} / {client.region}")
+    else:
+        client = get_client(prompts_from_head)
     last_err = ""
     calls: list = []
     for attempt in range(retries + 1):

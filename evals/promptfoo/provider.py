@@ -1,8 +1,10 @@
 """promptfoo の Python のプロバイダー。本番の判定のコード（ViolationDetector）で 1 投稿を判定する。
 
 promptfooconfig.yml の providers の config:
-  mode: decisions（新方式。既定）／luna（予備経路だけ）／llm_score（旧方式）
-  model: 判定のモデル（省略時は mode ごとの既定。decisions・luna は gpt-6-luna、llm_score は gpt-4o-mini）
+  mode: decisions（新方式。既定）／luna（予備経路だけ）／llm_score（旧方式）／bedrock（Amazon Bedrock で経路B と同じ 2 段の判定）
+  model: 判定のモデル（省略時は mode ごとの既定。decisions・luna は gpt-6-luna、llm_score は gpt-4o-mini、
+         bedrock は us.amazon.nova-micro-v1:0）
+  region: bedrock のときのリージョン（省略時は環境変数 BEDROCK_REGION、それも無ければ us-east-1）
   prompts_from_head: true なら、プロンプトを git の HEAD の版から読む（既定は false＝作業ツリーの版）
 
 prompt には投稿の本文（{{text}}）が入る。output は JSON の dict（is_violation・article_id・error など。harness.detect）
@@ -21,7 +23,8 @@ def call_api(prompt: str, options: dict, context: dict) -> dict:
     cfg = (options or {}).get("config", {}) or {}
     mode = cfg.get("mode", "decisions")
     model = cfg.get("model") or None
-    result = harness.detect(prompt, mode=mode, model=model, prompts_from_head=bool(cfg.get("prompts_from_head", False)))
+    result = harness.detect(prompt, mode=mode, model=model, prompts_from_head=bool(cfg.get("prompts_from_head", False)),
+                            region=cfg.get("region") or None)
     tokens_in = sum(c.get("in", 0) for c in result["calls"])
     tokens_out = sum(c.get("out", 0) for c in result["calls"])
     cached = sum(c.get("cached", 0) or 0 for c in result["calls"])
