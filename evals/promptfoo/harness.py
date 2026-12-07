@@ -14,6 +14,8 @@ provider.py（promptfoo のプロバイダー）から使う。本番のコー�
 - Amazon Bedrock の方式（mode=bedrock）。クライアントは common.bedrock_chat.BedrockChatClient。呼び出しの記録は
   OpenAI の Chat Completions と同じ形（api は "bedrock"）で、リージョンと、スキーマに合わずにやり直した回数も残す。
   単価はリージョンで違うので、BEDROCK_PRICES はリージョンごとに持つ
+- 判定の理由（reason）。誤りの分析で、モデルが何を根拠に判定したかを読むため。「違反なし」のときは 1 段目の理由、
+  「違反」のときは条文の選択（2 段目）の理由が入る
 - プロンプトは作業ツリーの版を使う（プロンプトを書き換えて改善を評価できるように）。prompts_from_head=True のときだけ
   HEAD の版を使う（このリポジトリの作業ツリーの judge_violation.txt が壊れていることがあるため。ISS-22）
 """
@@ -288,9 +290,10 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
             continue
         dec = next((c for c in calls if c.get("api") == "decisions" and c.get("status") == 200), {})
         return {"error": None, "is_violation": bool(res.is_violation), "article_id": res.article_id,
-                "confidence": res.confidence, "method": res.method, "latency_sec": sec,
+                "confidence": res.confidence, "method": res.method, "reason": res.reason, "latency_sec": sec,
                 "attempts": attempt + 1, "p_warn": dec.get("p_warn"), "article_top3": dec.get("article_top3"),
                 "calls": calls, "cost_usd": round(cost_of(calls), 7)}
     return {"error": last_err, "is_violation": None, "article_id": None, "confidence": None, "method": None,
+            "reason": None,
             "latency_sec": None, "attempts": retries + 1, "p_warn": None, "article_top3": None,
             "calls": calls, "cost_usd": round(cost_of(calls), 7)}

@@ -79,6 +79,7 @@ def test_detect_bedrock_records_calls_and_cost(bedrock):
     assert out["is_violation"] is True
     assert out["article_id"] == "11-v"
     assert out["method"] == "Bedrock"
+    assert out["reason"].endswith("[bedrock] 勧誘")
     assert [c["api"] for c in out["calls"]] == ["bedrock", "bedrock"]
     assert [(c["in"], c["out"], c["region"], c["schema_attempts"]) for c in out["calls"]] == [
         (3000, 100, "us-east-1", 1), (800, 50, "us-east-1", 1)]
