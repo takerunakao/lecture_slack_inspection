@@ -1,0 +1,94 @@
+name: eval
+
+# 判定の処理かプロンプトを変えた PR で、評価を自動で流す（発注書 O-5）。
+# - データは自作の評価データ（evals/selfmade/）のうち ja・en・sw・言語混在の 124 件。配布データはリポジトリに無い
+# - モデルは採用した構成（Amazon Nova Lite ＋ 版 no_guess）。1 回の費用は約 0.04 ドル
+# - 取りこぼし・誤検知・判定の失敗が上限（evals/ci/gate.json）を超えたら失敗にする
+# - AWS へは OIDC でロールを引き受ける（アクセスキーは置かない）。ロールの ARN は Secrets の AWS_EVAL_ROLE_ARN
+
+on:
+  pull_request:
+    paths:
+      - "lambda/app_inspect/services/violation_detector.py"
+      - "lambda/app_inspect/services/data/prompts/**"
+      - "lambda/common/bedrock_chat.py"
+      - "lambda/common/data/articles.json"
+      - "evals/promptfoo/*.py"
+      - "evals/promptfoo/promptfooconfig.yml"
+      - "evals/selfmade/**"
+      - "evals/ci/**"
+      - ".github/workflows/eval.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AWS_EVAL_ROLE_ARN: ${{ secrets.AWS_EVAL_ROLE_ARN }}
+      EVAL_PROMPT_VARIANT: no_guess
+      PROMPTFOO_DISABLE_TELEMETRY: "1"
+      PROMPTFOO_DISABLE_UPDATE: "1"
+    steps:
+      - name: Skip when the role is not available
+        if: env.AWS_EVAL_ROLE_ARN == ''
+        run: echo "::notice::AWS_EVAL_ROLE_ARN が無いので、評価を流さずに終わります（フォークからの PR など）"
+
+      - uses: actions/checkout@v4
+        if: env.AWS_EVAL_ROLE_ARN != ''
+
+      - uses: actions/setup-python@v5
+        if: env.AWS_EVAL_ROLE_ARN != ''
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - uses: actions/setup-node@v4
+        if: env.AWS_EVAL_ROLE_ARN != ''
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: evals/package-lock.json
+
+      - name: Install dependencies
+        if: env.AWS_EVAL_ROLE_ARN != ''
+        run: |
+          python -m pip install -U pip
+          python -m pip install -r lambda/requirements.txt pyyaml
+          cd evals && npm ci
+
+      - name: Configure AWS credentials (OIDC)
+        if: env.AWS_EVAL_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_EVAL_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 900
+
+      - name: Build test cases (self-made data, ja/en/sw/mixed)
+        if: env.AWS_EVAL_ROLE_ARN != ''
+        working-directory: evals/promptfoo
+        run: python load_dataset.py ../selfmade/selfmade_posts.jsonl --languages ja,en,sw,mixed --output datasets/testcases.ci.yaml
+
+      - name: Run evaluation
+        if: env.AWS_EVAL_ROLE_ARN != ''
+        working-directory: evals/promptfoo
+        run: |
+          export PROMPTFOO_PYTHON="$(which python)"
+          mkdir -p output
+          # 判定を間違えた投稿があると promptfoo は 0 以外で終わる。合否は次の段で件数から決める
+          npx promptfoo eval --filter-providers '^bedrock-nova-lite$' -t datasets/testcases.ci.yaml --no-cache -o output/ci.json || true
+          test -s output/ci.json
+
+      - name: Check against the gate
+        if: env.AWS_EVAL_ROLE_ARN != ''
+        working-directory: evals/promptfoo
+        run: python check_gate.py output/ci.json --gate ../ci/gate.json --summary "$GITHUB_STEP_SUMMARY"
