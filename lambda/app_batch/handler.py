@@ -10,7 +10,7 @@ from openai import OpenAI
 
 from common.observability import build_context, log_info, log_error, emit_metric, Timer
 from common.notion_client import NotionClient
-from app_inspect.services.moderation import run_moderation
+from app_inspect.services.moderation import build_judge_client, is_bedrock_mode, run_moderation
 from app_inspect.services.models import severity_rank, ModerationResult
 from .services.config import load_config
 from .services.scanner import iter_channel_messages
@@ -35,7 +35,10 @@ def lambda_handler(event: dict, context: Any) -> dict:
 
         cfg = load_config(team_id)
         slack = WebClient(token=cfg.slack_bot_token)
-        openai_client = None if cfg.use_mock_openai else OpenAI(api_key=cfg.openai_api_key)
+        judge_model = cfg.openai_model
+        openai_client = None
+        if not cfg.use_mock_openai:
+            openai_client, judge_model = build_judge_client(cfg, OpenAI)
         notion = NotionClient(cfg.notion_api_key, cfg.notion_db_id, cfg.notion_articles_db_id) if not dry_run else None
 
         scanned = 0
@@ -55,7 +58,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
             if not text:
                 continue
 
-            result = _moderate(cfg, openai_client, text)
+            result = _moderate(cfg, openai_client, text, judge_model)
             if getattr(result, "judge_failed", False) is True:
                 # 判定できなかった投稿は「違反なし」と混ぜずに数える。止めずに次へ進み、結果に件数を返す
                 judge_failures += 1
@@ -110,7 +113,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
         return _error(str(e))
 
 
-def _moderate(cfg, openai_client, text: str) -> ModerationResult:
+def _moderate(cfg, openai_client, text: str, judge_model: str | None = None) -> ModerationResult:
     if cfg.use_mock_openai:
         is_mock = "違反" in text
         return ModerationResult(
@@ -123,10 +126,13 @@ def _moderate(cfg, openai_client, text: str) -> ModerationResult:
             article_id="mock_article_123",
             method="バッチLLM",
         )
+    # bedrock のときだけ方式を明示する（それ以外は、これまでどおり環境変数 DETECTION_MODE に任せる）
+    extra = {"detection_mode": "bedrock"} if is_bedrock_mode(cfg) else {}
     result = run_moderation(
         openai_client,
-        cfg.openai_model,
+        judge_model or cfg.openai_model,
         text,
+        **extra,
     )
     if result.is_violation:
         result = ModerationResult(

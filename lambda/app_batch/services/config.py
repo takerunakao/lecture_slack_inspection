@@ -19,6 +19,11 @@ class BatchConfig:
     max_messages_per_invoke: int
     sleep_ms: int
 
+    # 判定の方式（DETECTION_MODE）。bedrock のときは Amazon Bedrock で判定し、OpenAI の API キーは読まない
+    detection_mode: str = ""
+    bedrock_model_id: str = ""
+    bedrock_region: str = ""
+
 
 def _get_env(name: str, default: str = "") -> str:
     return os.getenv(name, default)
@@ -30,9 +35,11 @@ def load_config(team_id: str) -> BatchConfig:
     if not slack_bot_token:
         raise RuntimeError(f"Missing Slack bot token for team {team_id}.")
 
+    detection_mode = _get_env("DETECTION_MODE").strip().lower()
+
     return BatchConfig(
         slack_bot_token=slack_bot_token,
-        openai_api_key=get_secret("OPENAI_API_KEY_PARAM_NAME"),
+        openai_api_key="" if detection_mode == "bedrock" else get_secret("OPENAI_API_KEY_PARAM_NAME"),
         openai_model=_get_env("OPENAI_MODEL", default="gpt-4o-mini"),
         notion_api_key=get_secret("NOTION_API_KEY_PARAM_NAME"),
         notion_db_id=_get_env("NOTION_DB_ID"),
@@ -40,4 +47,7 @@ def load_config(team_id: str) -> BatchConfig:
         use_mock_openai=_get_env("USE_MOCK_OPENAI", default="false").lower() == "true",
         max_messages_per_invoke=int(_get_env("BATCH_MAX_MESSAGES_PER_INVOKE", default="2000")),
         sleep_ms=int(_get_env("BATCH_SLEEP_MS", default="100")),
+        detection_mode=detection_mode,
+        bedrock_model_id=_get_env("BEDROCK_MODEL_ID"),
+        bedrock_region=_get_env("BEDROCK_REGION"),
     )
