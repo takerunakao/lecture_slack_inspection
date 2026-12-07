@@ -6,6 +6,9 @@
 
 - 複数の結果のファイル、または --repeat N で流した結果を渡すと、同じ投稿の判定がそろった割合（安定性）も出す。
   率は 1 回目の判定で出し、2 回目以降は安定性と回ごとの再現率・適合率にだけ使う
+- --ids-from で、集計する投稿を絞る（開発用／検証用に分けて集計するとき。datasets/testcases.dev.yaml など）
+- --aggregate-only で、集計値だけを出す（間違えた投稿の id・分かれたシナリオ・区分ごとの内訳を出さない）。
+  検証用のデータは最終比較まで中身を見ないので、検証用を含む集計にはこれを付ける
 - 出力は集計値と投稿の id だけ（投稿の本文は出さない）。指標の定義は evals/README.md の「何を計測するか」
 """
 from __future__ import annotations
@@ -13,6 +16,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import statistics
 import sys
 from collections import defaultdict
@@ -42,6 +46,14 @@ def load_runs(paths: list[Path]) -> list[dict[str, dict]]:
                 out = {"error": resp.get("error") or it.get("error") or "no output"}
             by_run[(fi, k)][v["id"]] = {"vars": v, "out": out}
     return [by_run[k] for k in sorted(by_run)]
+
+
+def load_ids(path: Path) -> set[str]:
+    """テストケース（YAML）かデータセット（JSONL）から、投稿の id を集める"""
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".jsonl":
+        return {json.loads(line)["id"] for line in text.splitlines() if line.strip()}
+    return {m.group(1).strip().strip("'\"") for m in re.finditer(r"^\s+id:\s*(.+)$", text, flags=re.M)}
 
 
 def ratio(a: int, b: int) -> str:
@@ -80,8 +92,16 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("results", nargs="+", type=Path)
     ap.add_argument("--csv", type=Path, help="言語別の表を CSV にも書く")
+    ap.add_argument("--ids-from", type=Path, help="この YAML／JSONL にある id の投稿だけを集計する")
+    ap.add_argument("--aggregate-only", action="store_true", help="集計値だけを出す（検証用のデータを含むとき）")
     a = ap.parse_args()
     runs = load_runs(a.results)
+    if a.ids_from:
+        ids_only = load_ids(a.ids_from)
+        runs = [{i: r for i, r in run.items() if i in ids_only} for run in runs]
+        if not runs[0]:
+            print(f"--ids-from の id に合う結果がありません: {a.ids_from}", file=sys.stderr)
+            return 1
     first = runs[0]
     st = confusion(first)
 
@@ -111,12 +131,13 @@ def main() -> int:
             w.writerows(rows)
 
     # 間違えた投稿（id だけ）。取りこぼしの分析のため、警告の確率と条文の候補の上位も出す
-    print()
-    print("**間違えた投稿（1 回目）**")
-    print()
-    print("| id | 正解 | 判定 | 方法 | P(warn) | 正解の条文 | 判定の条文 | 条文の候補（上位 3） |")
-    print("|---|---|---|---|---|---|---|---|")
-    for pid, rec in sorted(first.items()):
+    if not a.aggregate_only:
+        print()
+        print("**間違えた投稿（1 回目）**")
+        print()
+        print("| id | 正解 | 判定 | 方法 | P(warn) | 正解の条文 | 判定の条文 | 条文の候補（上位 3） |")
+        print("|---|---|---|---|---|---|---|---|")
+    for pid, rec in sorted(first.items()) if not a.aggregate_only else []:
         v, o = rec["vars"], rec["out"]
         wrong = o.get("error") or bool(o.get("is_violation")) != bool(v["expected_is_violation"])
         art_wrong = (not o.get("error") and v["expected_is_violation"] and o.get("is_violation")
@@ -137,7 +158,7 @@ def main() -> int:
     split = sorted(sc for sc in full if len(set(by_sc[sc].values())) > 1)
     print()
     print(f"- 言語の間の一致: 6 言語がそろったシナリオ {len(full)} 件のうち、判定が全言語で同じ {len(full) - len(split)} 件（{ratio(len(full) - len(split), len(full))}）"
-          + (f"。分かれたシナリオ: {', '.join(split)}" if split else ""))
+          + (f"。分かれたシナリオ: {', '.join(split)}" if split and not a.aggregate_only else ""))
 
     # 安定性（2 回以上あるとき）
     if len(runs) > 1:
@@ -173,6 +194,17 @@ def main() -> int:
             conv = "、".join(f"違反の割合 {int(p * 100)}% なら 1 投稿 {cs * (1 - p) + cw * p:.6f} ドル・月 3 万投稿で約 {(cs * (1 - p) + cw * p) * 30000:.1f} ドル" for p in (0.01, 0.05))
             line += f"（警告した投稿 {cw:.6f}・警告しない投稿 {cs:.6f}）。本番の割合に直すと: {conv}"
         print(line)
+        every = [rec["out"] for run in runs for rec in run.values()]
+        calls = [c for o in every for c in o.get("calls") or []]
+        print(f"- 費用の合計（{len(runs)} 回分、失敗した判定を含む）: {sum(o.get('cost_usd') or 0 for o in every):.4f} ドル。"
+              f"入力 {sum(c.get('in', 0) for c in calls):,}・出力 {sum(c.get('out', 0) for c in calls):,} トークン")
+        redo = sum(1 for c in calls if (c.get("schema_attempts") or 1) > 1)
+        failed = sum(1 for c in calls if c.get("error"))
+        if any(c.get("api") == "bedrock" for c in calls):
+            print(f"- Bedrock の呼び出し {len(calls)} 回のうち、スキーマに合わずやり直して通ったもの {redo} 回、失敗 {failed} 回")
+
+    if a.aggregate_only:
+        return 0
 
     # 区分ごとの内訳
     print()
