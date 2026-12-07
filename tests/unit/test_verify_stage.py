@@ -129,3 +129,27 @@ def test_variant_without_verify_prompt_is_unchanged(tmp_path):
     assert result.is_violation is True
     assert _names(client) == ["warn_decision_cands", "article_choice"]
     assert "verify" not in (result.details or {})
+
+
+# 版 verify_act: 行為の種類だけを選ばせ、取り消すかどうかは verify_rules.json の一覧からコードで決める
+def test_verify_act_cancels_only_on_listed_acts(tmp_path):
+    client = _client(WARN, {"actor_act": "事前に尋ねている", "act": "ask_permission"})
+    result = _detector(tmp_path, client, variant="verify_act").detect("してよいですか")
+    assert result.is_violation is False
+    assert result.details["verify"] == {"cancel": True, "exception": "ask_permission", "actor_act": "事前に尋ねている"}
+
+
+# 「ふつうの投稿」「判断できない」は、取り消しの一覧に入れていない（広い受け皿にしない）
+def test_verify_act_keeps_warning_on_broad_or_violating_acts(tmp_path):
+    for act in ("ordinary", "unclear", "invite_group", "cheat"):
+        client = _client(WARN, {"actor_act": "x", "act": act}, PICK)
+        result = _detector(tmp_path, client, variant="verify_act").detect("入りませんか")
+        assert result.is_violation is True, act
+        assert result.details["verify"]["cancel"] is False
+
+
+def test_verify_act_prompt_does_not_include_stage1_reason(tmp_path):
+    client = _client(WARN, {"actor_act": "x", "act": "promote"}, PICK)
+    _detector(tmp_path, client, variant="verify_act").detect("本文です")
+    prompt = client.chat.completions.create.call_args_list[1].kwargs["messages"][0]["content"]
+    assert "本文です" in prompt and "勧誘している" not in prompt

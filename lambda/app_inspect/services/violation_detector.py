@@ -528,11 +528,17 @@ class ViolationDetector:
                 },
             )
             r = json.loads((resp.choices[0].message.content or "").strip() or "{}")
-            exception = r.get("exception")
-            allowed = set(schema["properties"]["exception"]["enum"])
-            if exception not in allowed:
-                return {"cancel": False, "exception": None, "error": f"unexpected exception: {exception!r}"}
-            return {"cancel": exception != "none", "exception": exception, "actor_act": r.get("actor_act", "")}
+            # 取り消すかどうかは、選ばれた値からコードで決める。既定は「exception が none 以外なら取り消す」。
+            # 版が verify_rules.json を持つときは、その項目（field）が cancel_values のどれかのときだけ取り消す
+            rules_text = _load_prompt(f"variants/{variant}/verify_rules.json")
+            rules = json.loads(rules_text) if rules_text else {}
+            field = rules.get("field", "exception")
+            allowed = set(schema["properties"][field]["enum"])
+            cancel_values = set(rules["cancel_values"]) if rules else allowed - {"none"}
+            value = r.get(field)
+            if value not in allowed:
+                return {"cancel": False, "exception": None, "error": f"unexpected {field}: {value!r}"}
+            return {"cancel": value in cancel_values, "exception": value, "actor_act": r.get("actor_act", "")}
         except Exception as e:
             return {"cancel": False, "exception": None, "error": str(e)}
 

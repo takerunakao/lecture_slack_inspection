@@ -1,0 +1,4 @@
+{
+  "field": "act",
+  "cancel_values": ["ask_permission", "report_or_remind", "one_to_one_contact", "official_or_public_info"]
+}
