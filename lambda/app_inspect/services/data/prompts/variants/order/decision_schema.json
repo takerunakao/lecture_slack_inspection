@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "candidates": {"type": "array", "items": {"type": "string"}},
+    "reason": {"type": "string"},
+    "decision": {"type": "string", "enum": ["warn", "safe"]}
+  },
+  "required": ["candidates", "reason", "decision"],
+  "additionalProperties": false
+}

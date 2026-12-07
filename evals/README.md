@@ -125,6 +125,19 @@ npx promptfoo eval --filter-providers '^bedrock-nova-micro$' -t datasets/testcas
 - Nova Micro／Lite は JSON スキーマの出力を保証しない。ツールの呼び出しを強制し、返ってきた JSON を検証して、合わなければやり直す。やり直しても合わなければ「判定の失敗」になる。結果の `calls` の `schema_attempts` が、その呼び出しで何回目に合ったかを示す
 - スロットリングは boto3 の再試行（adaptive、最大 6 回）に任せる
 
+### プロンプトの版を替えて流す
+
+1 段目（warn／safe の判定）のプロンプトと出力のスキーマは、版として `lambda/app_inspect/services/data/prompts/variants/<版>/` に置けます。版に無いファイルは既定のもの（上流のまま）を使います。
+
+```bash
+# 環境変数で版を選ぶ（promptfooconfig.yml の config.prompt_variant でも指定できる）
+EVAL_PROMPT_VARIANT=order npx promptfoo eval --filter-providers '^bedrock-nova-lite$' -t datasets/testcases.dev.yaml --no-cache -o output/nova_lite_dev_order.json
+```
+
+- 版に置けるファイル: `judge_decision.txt`（判断方針）、`judge_decision_chat_output.txt`（出力の指示）、`decision_schema.json`（出力のスキーマ。`decision`・`reason`・`candidates` は必須）
+- 使った版は、結果の `prompt_variant` に残る。無い版を指定すると、評価は止まる
+- 本番では環境変数 `JUDGE_PROMPT_VARIANT` で選ぶ（無い版なら既定に戻して警告を出す）
+
 ### 結果の見方
 
 ```bash

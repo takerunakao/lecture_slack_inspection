@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "own_act": {"type": "string", "enum": ["doing", "mention", "none"]},
+    "reason": {"type": "string"},
+    "decision": {"type": "string", "enum": ["warn", "safe"]},
+    "candidates": {"type": "array", "items": {"type": "string"}}
+  },
+  "required": ["own_act", "reason", "decision", "candidates"],
+  "additionalProperties": false
+}

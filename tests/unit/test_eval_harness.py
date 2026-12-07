@@ -105,3 +105,9 @@ def test_detect_bedrock_unknown_price_raises(bedrock):
     with pytest.raises(ValueError):
         harness.detect("架空の投稿", mode="bedrock", model="us.example.unknown-v1:0")
     bedrock.converse.assert_not_called()
+
+
+# 無い版を指定したら、既定に戻さずに止める（別の版の結果と取り違えないため）
+def test_unknown_prompt_variant_stops_the_eval():
+    with pytest.raises(ValueError):
+        harness.detect("こんにちは", mode="bedrock", model=MICRO, prompt_variant="no_such_variant")
