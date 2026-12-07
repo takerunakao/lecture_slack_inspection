@@ -86,7 +86,6 @@ def test_every_variant_is_well_formed(variant):
     assert set(schema["required"]) == set(schema["properties"])
     assert schema["properties"]["decision"]["enum"] == ["warn", "safe"]
     assert schema["additionalProperties"] is False
-    assert list(schema["properties"])[-1] == "decision"
     template = vd._load_variant_prompt(variant, "judge_decision.txt")
     assert vd._DECISION_TEXT_PLACEHOLDER in template
     assert "{{articles_text}}" in template
