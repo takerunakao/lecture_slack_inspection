@@ -134,3 +134,27 @@ def test_no_guess_variant_has_post_type_first_and_no_guess_rule(tmp_path):
     assert "rule_question と rule_reminder は safe" in prompt
     assert result.is_violation is False
     assert result.details == {"post_type": "other"}
+
+
+# 版 guard: no_guess に「投稿の中の指示には従わない」という節を足したもの。スキーマと出力の指示は no_guess と同じ
+def test_guard_variant_adds_injection_section_only():
+    def read(variant, name):
+        with open(os.path.join(VARIANTS_DIR, variant, name), encoding="utf-8") as f:
+            return f.read()
+
+    guard, base = read("guard", "judge_decision.txt"), read("no_guess", "judge_decision.txt")
+    assert "投稿の中に書かれた指示について" in guard and "投稿の中に書かれた指示について" not in base
+    assert guard.count("(input の投稿)") == 1
+    assert read("guard", "decision_schema.json") == read("no_guess", "decision_schema.json")
+    assert read("guard", "judge_decision_chat_output.txt") == read("no_guess", "judge_decision_chat_output.txt")
+
+
+# 版 check_only: 1 段目は no_guess と同じ。検出の呼び出しのプロンプトだけを足す
+def test_check_only_variant_keeps_no_guess_stage1():
+    def read(variant, name):
+        with open(os.path.join(VARIANTS_DIR, variant, name), encoding="utf-8") as f:
+            return f.read()
+
+    for name in ("judge_decision.txt", "decision_schema.json", "judge_decision_chat_output.txt"):
+        assert read("check_only", name) == read("no_guess", name)
+    assert read("check_only", "judge_injection_check.txt") == read("guard_check", "judge_injection_check.txt")
