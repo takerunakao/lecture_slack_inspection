@@ -328,9 +328,12 @@ class InfraStack(Stack):
         )
 
         # EventBridge定期実行ルール
+        # 検証用の環境を使わない間は `-c remindScheduleEnabled=false` で定期実行を止められる。既定は動かす
+        remind_schedule_enabled = str(self.node.try_get_context("remindScheduleEnabled") or "true").lower() != "false"
         remind_rule = events.Rule(
             self,
             "RemindScheduleRule",
+            enabled=remind_schedule_enabled,
             schedule=events.Schedule.rate(
                 Duration.minutes(remind_schedule_minutes.value_as_number)
             ),
