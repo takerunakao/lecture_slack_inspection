@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from common.notion_client import NotionClient
 
 from common.template_manager import resolve_template, render_template
+from common.template_manager import DEFAULT_TEMPLATE_VALUE
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,9 @@ def _extract_template_selection(payload: dict) -> str | None:
         for action_data in block_data.values():
             selected = action_data.get("selected_option")
             if selected:
-                return selected.get("value")
+                value = selected.get("value")
+                # 既定のテンプレ（テンプレート DB が無いとき）は、テンプレのページを選んでいないのと同じに扱う
+                return None if value in (None, "", DEFAULT_TEMPLATE_VALUE) else value
     return None
 
 

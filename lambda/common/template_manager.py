@@ -8,6 +8,9 @@ import requests
 
 logger = logging.getLogger(__name__)
 
+# Slack のプルダウンで「既定のテンプレ（コードに書いた文）」を表す値。Slack は空の value を受け付けないため
+DEFAULT_TEMPLATE_VALUE = "default"
+
 _NOTION_API_BASE = "https://api.notion.com/v1"
 _CACHE_TTL_SECONDS = 30 * 60  # 30分
 

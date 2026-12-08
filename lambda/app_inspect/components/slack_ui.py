@@ -1,5 +1,6 @@
 from __future__ import annotations
 from typing import Any, Iterable
+from common.template_manager import DEFAULT_TEMPLATE_VALUE
 
 WARNING_TEMPLATE_BLOCK_ID = "warning_template"
 WARNING_TEMPLATE_ACTION_ID = "warning_template_select"
@@ -9,7 +10,8 @@ DISMISS_ACTION_ID = "dismiss_violation"
 
 # テンプレートDBから取得できない場合のフォールバック選択肢
 DEFAULT_WARNING_TEMPLATE_OPTIONS: list[tuple[str, str]] = [
-    ("デフォルト警告文", ""),
+    # Slack は空の value を受け付けない（invalid_blocks）。既定のテンプレを表す値を入れ、受け取る側で空として扱う
+    ("デフォルト警告文", DEFAULT_TEMPLATE_VALUE),
 ]
 
 
