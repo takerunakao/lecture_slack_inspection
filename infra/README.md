@@ -131,6 +131,16 @@ zsh では、オプションを変数にまとめて `$P` のように渡すと 
 - 起動済みなら、投稿から通知まで約 2 秒。起動直後の 1 件目は 4〜7 秒かかり、Slack が同じイベントを送り直すが、送り直し（`retry_num`）は処理を飛ばすので、通知は 1 件だけ
 - 途中で見つけて直した上流の不具合: テンプレートのデータベースが無いと通知が送れない（PR #43）、通知の投稿内容でリンクが Slack の内部の書き方のまま出る（PR #44）
 
+### 使わない間の止め方
+
+5 分ごとにリマインドの Lambda が動く。講座の環境では `events:DisableRule` が許可されていないので、ルールの無効化は再デプロイで行う。
+
+```bash
+npx aws-cdk@2 deploy --all --require-approval never -c createGasCallerUser=false -c remindScheduleEnabled=false （パラメータは上と同じ）
+```
+
+戻すときは `-c remindScheduleEnabled=false` を外して再デプロイする。API の URL は変わらない。ほかの Lambda と API Gateway は、呼ばれない限り費用がかからない。
+
 ### 片付け
 
 ```bash

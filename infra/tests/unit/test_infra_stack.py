@@ -72,3 +72,14 @@ def test_gas_caller_user_can_be_skipped_by_context():
     template.resource_count_is("AWS::IAM::User", 0)
     template.resource_count_is("AWS::IAM::AccessKey", 0)
     assert "OAuthAllowlistGasCallerAccessKeyId" not in template.to_json().get("Outputs", {})
+
+
+# 定期実行（リマインド）は既定で有効。-c remindScheduleEnabled=false で無効にして作る
+def test_remind_schedule_is_enabled_by_default():
+    _make_template().has_resource_properties("AWS::Events::Rule", {"State": "ENABLED"})
+
+
+def test_remind_schedule_can_be_disabled_by_context():
+    app = core.App(context={"remindScheduleEnabled": "false"})
+    template = assertions.Template.from_stack(InfraStack(app, "infra-noschedule"))
+    template.has_resource_properties("AWS::Events::Rule", {"State": "DISABLED"})
