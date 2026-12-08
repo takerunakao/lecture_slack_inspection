@@ -1,6 +1,7 @@
 """48h経過通知のSlack UI blocks構築"""
 from __future__ import annotations
 from typing import Any
+from common.template_manager import DEFAULT_TEMPLATE_VALUE
 
 REWARN_TEMPLATE_BLOCK_ID = "rewarn_template"
 REWARN_TEMPLATE_ACTION_ID = "rewarn_template_select"
@@ -9,7 +10,8 @@ REWARN_ACTION_ID = "rewarn_violation"
 CLOSE_ACTION_ID = "close_violation"
 
 DEFAULT_REWARN_TEMPLATE_OPTIONS: list[tuple[str, str]] = [
-    ("デフォルト再警告文", ""),
+    # Slack は空の value を受け付けない（invalid_blocks）。既定のテンプレを表す値を入れ、受け取る側で空として扱う
+    ("デフォルト再警告文", DEFAULT_TEMPLATE_VALUE),
 ]
 
 
