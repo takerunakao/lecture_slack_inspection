@@ -1,6 +1,7 @@
 """48h経過通知のSlack UI blocks構築"""
 from __future__ import annotations
 from typing import Any
+from common.slack_utils import slack_markup_to_plain
 from common.template_manager import DEFAULT_TEMPLATE_VALUE
 
 REWARN_TEMPLATE_BLOCK_ID = "rewarn_template"
@@ -45,7 +46,7 @@ def build_48h_alert_blocks(
     link_part = f"<{post_link}|元投稿を開く>" if post_link else "（リンク取得失敗）"
     poster_part = _escape_mrkdwn(poster) if poster else "（不明）"
     channel_part = f"<#{origin_channel_id}>" if origin_channel_id else "（不明）"
-    safe_post = _escape_mrkdwn(_truncate_one_line(post_text, max_post_len))
+    safe_post = _escape_mrkdwn(_truncate_one_line(slack_markup_to_plain(post_text), max_post_len))
 
     opts = rewarn_template_options or DEFAULT_REWARN_TEMPLATE_OPTIONS
     slack_options = [
