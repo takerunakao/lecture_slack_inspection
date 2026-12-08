@@ -1,5 +1,6 @@
 from __future__ import annotations
 from typing import Any, Iterable
+from common.slack_utils import slack_markup_to_plain
 from common.template_manager import DEFAULT_TEMPLATE_VALUE
 
 WARNING_TEMPLATE_BLOCK_ID = "warning_template"
@@ -87,7 +88,7 @@ def build_violation_alert_blocks(
     link_part = f"<{post_link}|元投稿を開く>" if post_link else "（リンク取得失敗）"
     posted_at_part = _format_slack_datetime(post_ts)
 
-    safe_post = _escape_mrkdwn(_truncate_one_line(post_text, max_post_len))
+    safe_post = _escape_mrkdwn(_truncate_one_line(slack_markup_to_plain(post_text), max_post_len))
     safe_rationale = _escape_mrkdwn(_truncate_one_line(rationale, 500))
     method_part = _escape_mrkdwn(detection_method.strip() or "（不明）")
 
